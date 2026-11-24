@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -198,6 +199,14 @@ def main() -> int:
     if path_parts:
         env["PATH"] = os.pathsep.join(path_parts + [env.get("PATH", "")])
 
+    gh_exe = shutil.which("gh", path=env.get("PATH"))
+    if not gh_exe:
+        print(
+            "Error: 'gh' CLI not found in PATH or C:\\Users\\omgit\\dev\\gh\\bin.",
+            file=sys.stderr,
+        )
+        return 1
+
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", suffix=".md", delete=False
     ) as tmp:
@@ -205,7 +214,7 @@ def main() -> int:
         tmp_path = tmp.name
 
     try:
-        cmd = ["gh", "issue", "create", "--title", full_title, "--body-file", tmp_path]
+        cmd = [gh_exe, "issue", "create", "--title", full_title, "--body-file", tmp_path]
         for label in labels:
             cmd.extend(["--label", label])
         result = subprocess.run(cmd, env=env, check=False)
