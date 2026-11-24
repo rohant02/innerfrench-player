@@ -93,13 +93,13 @@ innerfrench_player/
 
 4. **Android Background Playback Manifest Invariants**
    - `AndroidManifest.xml` must keep:
-     - `android:name="com.ryanheise.audioservice.AudioServiceActivity"` as the launcher activity
+     - `android:name=".MainActivity"` where `MainActivity` extends `com.ryanheise.audioservice.AudioServiceActivity` (and requests `POST_NOTIFICATIONS` at runtime on Android 13+)
      - `android:configChanges` using **`fontScale`** (never `fontLayoutScale`, which fails `aapt2`)
      - `<service android:name="com.ryanheise.audioservice.AudioService" android:foregroundServiceType="mediaPlayback" ... />`
      - `<receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver" ... />`
-     - Permissions: `INTERNET`, `WAKE_LOCK`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`
+     - Permissions: `INTERNET`, `WAKE_LOCK`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS`
      - `<queries>` entry for `android.intent.action.VIEW` with `https` scheme so `url_launcher` works on Android 11+.
-   - In `PodcastAudioHandler`, keep `@override Future<void> rewind() => rewind5s();`, `fastForward()`, and `stop()` implemented so lock-screen/notification controls actually trigger actions.
+   - In `PodcastAudioHandler`, keep `@override Future<void> rewind() => rewind5s();`, `fastForward()`, and `stop()` implemented so lock-screen/notification controls actually trigger actions, and broadcast `playbackState` on `playingStream` + `processingStateStream` + `playbackEventStream` (never `playbackEventStream` alone).
 
 5. **innerFrench Transcript Access Constraints**
    - `https://podcast.innerfrench.com/feed.xml` does **not** include `<podcast:transcript>` tags or `.srt`/`.vtt` enclosures.
@@ -142,7 +142,7 @@ flutter build apk --debug
 
 # 4. Install & launch on connected device/emulator
 adb install -r build\app\outputs\flutter-apk\app-debug.apk
-adb shell am start -n com.example.innerfrench_player/com.ryanheise.audioservice.AudioServiceActivity
+adb shell am start -n com.example.innerfrench_player/.MainActivity
 
 # 5. Standalone Release APK (universal ~53 MB, or --split-per-abi for ~20 MB arm64)
 flutter build apk --release

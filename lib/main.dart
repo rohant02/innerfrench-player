@@ -40,7 +40,13 @@ Future<void> main() async {
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.example.innerfrench.audio',
       androidNotificationChannelName: 'innerFrench Playback',
-      androidNotificationOngoing: true,
+      androidNotificationChannelDescription:
+          'Media controls for innerFrench podcast episodes',
+      notificationColor: InnerFrenchColors.cobalt,
+      androidNotificationOngoing: false,
+      androidStopForegroundOnPause: false,
+      fastForwardInterval: Duration(seconds: 10),
+      rewindInterval: Duration(seconds: 5),
     ),
   );
 

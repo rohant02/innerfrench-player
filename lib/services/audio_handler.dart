@@ -17,12 +17,28 @@ class PodcastAudioHandler extends BaseAudioHandler with SeekHandler {
   final ValueNotifier<bool> isOfflinePlaybackNotifier = ValueNotifier(false);
 
   Timer? _saveTimer;
+  final List<StreamSubscription<dynamic>> _subscriptions = [];
 
   PodcastAudioHandler({
     required this.downloads,
     required this.progress,
   }) {
-    _player.playbackEventStream.map(_transformEvent).pipe(playbackState);
+    // Broadcast PlaybackState on ALL state changes (playbackEventStream alone
+    // does not always emit when playing toggles in just_audio, which can prevent
+    // AudioService from entering foreground / posting the Android notification).
+    _subscriptions.addAll([
+      _player.playbackEventStream.listen((event) => _broadcastState(event)),
+      _player.playingStream.listen((_) => _broadcastState()),
+      _player.processingStateStream.listen((_) => _broadcastState()),
+      _player.speedStream.listen((_) => _broadcastState()),
+      _player.durationStream.listen((dur) {
+        final current = mediaItem.value;
+        if (current != null && dur != null && dur > Duration.zero && current.duration != dur) {
+          mediaItem.add(current.copyWith(duration: dur));
+        }
+      }),
+    ]);
+
     _saveTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (_player.playing) {
         _persistCurrentPosition();
@@ -106,7 +122,7 @@ class PodcastAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> rewind() => rewind5s();
 
   @override
-  Future<void> fastForward() => skipBy(const Duration(seconds: 15));
+  Future<void> fastForward() => skipBy(const Duration(seconds: 10));
 
   @override
   Future<void> setSpeed(double speed) => _player.setSpeed(speed);
@@ -135,7 +151,11 @@ class PodcastAudioHandler extends BaseAudioHandler with SeekHandler {
   Stream<Duration?> get durationStream => _player.durationStream;
   Stream<double> get speedStream => _player.speedStream;
 
-  PlaybackState _transformEvent(PlaybackEvent event) {
+  void _broadcastState([PlaybackEvent? event]) {
+    playbackState.add(_transformEvent(event));
+  }
+
+  PlaybackState _transformEvent([PlaybackEvent? event]) {
     return PlaybackState(
       controls: [
         MediaControl.rewind,
@@ -144,9 +164,15 @@ class PodcastAudioHandler extends BaseAudioHandler with SeekHandler {
         MediaControl.stop,
       ],
       systemActions: const {
+        MediaAction.play,
+        MediaAction.pause,
+        MediaAction.playPause,
         MediaAction.seek,
         MediaAction.seekForward,
         MediaAction.seekBackward,
+        MediaAction.rewind,
+        MediaAction.fastForward,
+        MediaAction.stop,
       },
       androidCompactActionIndices: const [0, 1, 2],
       processingState: const {
@@ -160,11 +186,15 @@ class PodcastAudioHandler extends BaseAudioHandler with SeekHandler {
       updatePosition: _player.position,
       bufferedPosition: _player.bufferedPosition,
       speed: _player.speed,
-      queueIndex: event.currentIndex,
+      queueIndex: event?.currentIndex ?? _player.currentIndex,
     );
   }
 
   void disposeTimers() {
     _saveTimer?.cancel();
+    for (final sub in _subscriptions) {
+      sub.cancel();
+    }
+    _subscriptions.clear();
   }
 }
