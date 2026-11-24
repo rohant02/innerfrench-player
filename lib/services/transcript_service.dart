@@ -10,19 +10,157 @@ import 'package:path_provider/path_provider.dart';
 import '../models/episode.dart';
 import '../models/transcript.dart';
 import 'download_service.dart';
+import 'mp3_chunker.dart';
 import 'progress_service.dart';
+
+enum TranscriptionStage {
+  downloading,
+  preparing,
+  uploading,
+  transcribing,
+  saving,
+  completed,
+  cancelled,
+  error,
+}
+
+class TranscriptionJobState {
+  final String episodeId;
+  final TranscriptionStage stage;
+  final String stageLabel;
+  final double? progress; // 0.0..1.0 when determinate, null when indeterminate
+  final int currentChunk; // 1-based while running
+  final int totalChunks;
+  final int completedChunks;
+  final int fileSizeBytes;
+  final List<String> logLines;
+  final String? errorMessage;
+  final String? errorDetails;
+
+  const TranscriptionJobState({
+    required this.episodeId,
+    required this.stage,
+    required this.stageLabel,
+    this.progress,
+    this.currentChunk = 0,
+    this.totalChunks = 1,
+    this.completedChunks = 0,
+    this.fileSizeBytes = 0,
+    this.logLines = const [],
+    this.errorMessage,
+    this.errorDetails,
+  });
+
+  bool get isActive =>
+      stage == TranscriptionStage.downloading ||
+      stage == TranscriptionStage.preparing ||
+      stage == TranscriptionStage.uploading ||
+      stage == TranscriptionStage.transcribing ||
+      stage == TranscriptionStage.saving;
+
+  bool get isError => stage == TranscriptionStage.error;
+
+  String get stepSummary {
+    if (totalChunks > 1 && currentChunk > 0) {
+      return 'Part $currentChunk/$totalChunks • $stageLabel';
+    }
+    return stageLabel;
+  }
+
+  String get copyableDiagnostics {
+    final buf = StringBuffer()
+      ..writeln('Episode: $episodeId')
+      ..writeln('Stage: ${stage.name} ($stageLabel)')
+      ..writeln(
+        'Chunks: completed $completedChunks / $totalChunks (active: $currentChunk)',
+      );
+    if (fileSizeBytes > 0) {
+      buf.writeln(
+        'File size: ${(fileSizeBytes / (1024 * 1024)).toStringAsFixed(2)} MB',
+      );
+    }
+    if (errorMessage != null) {
+      buf.writeln('Error: $errorMessage');
+    }
+    if (errorDetails != null && errorDetails!.isNotEmpty) {
+      buf.writeln('Details: $errorDetails');
+    }
+    if (logLines.isNotEmpty) {
+      buf.writeln('\nStep trace:');
+      for (final line in logLines) {
+        buf.writeln('  $line');
+      }
+    }
+    return buf.toString().trim();
+  }
+
+  TranscriptionJobState copyWith({
+    TranscriptionStage? stage,
+    String? stageLabel,
+    double? progress,
+    bool clearProgress = false,
+    int? currentChunk,
+    int? totalChunks,
+    int? completedChunks,
+    int? fileSizeBytes,
+    List<String>? logLines,
+    String? errorMessage,
+    String? errorDetails,
+  }) {
+    return TranscriptionJobState(
+      episodeId: episodeId,
+      stage: stage ?? this.stage,
+      stageLabel: stageLabel ?? this.stageLabel,
+      progress: clearProgress ? null : (progress ?? this.progress),
+      currentChunk: currentChunk ?? this.currentChunk,
+      totalChunks: totalChunks ?? this.totalChunks,
+      completedChunks: completedChunks ?? this.completedChunks,
+      fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
+      logLines: logLines ?? this.logLines,
+      errorMessage: errorMessage ?? this.errorMessage,
+      errorDetails: errorDetails ?? this.errorDetails,
+    );
+  }
+}
+
+class FormattedWhisperError {
+  final String message;
+  final String details;
+
+  const FormattedWhisperError({
+    required this.message,
+    required this.details,
+  });
+}
+
+class WhisperConnectionResult {
+  final bool ok;
+  final String title;
+  final String details;
+  final int latencyMs;
+
+  const WhisperConnectionResult({
+    required this.ok,
+    required this.title,
+    required this.details,
+    required this.latencyMs,
+  });
+}
 
 class TranscriptService extends ChangeNotifier {
   final Dio _dio = Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 30),
-      receiveTimeout: const Duration(minutes: 5),
+      sendTimeout: const Duration(minutes: 4),
+      receiveTimeout: const Duration(minutes: 6),
     ),
   );
 
   final Map<String, EpisodeTranscript> _cache = {};
   final Set<String> _availableIds = {};
-  final Set<String> _transcribingIds = {};
+  final Map<String, TranscriptionJobState> _jobs = {};
+  final Map<String, CancelToken> _cancelTokens = {};
+  final Set<String> _cancelledEpisodes = {};
 
   late Directory _transcriptsDir;
   bool _initialized = false;
@@ -56,15 +194,51 @@ class TranscriptService extends ChangeNotifier {
 
   bool hasTranscript(String episodeId) => _availableIds.contains(episodeId);
 
-  bool isTranscribing(String episodeId) => _transcribingIds.contains(episodeId);
+  bool isTranscribing(String episodeId) => _jobs[episodeId]?.isActive ?? false;
+
+  TranscriptionJobState? jobStateOf(String episodeId) => _jobs[episodeId];
 
   EpisodeTranscript? getLoadedTranscript(String episodeId) => _cache[episodeId];
+
+  void dismissJobStatus(String episodeId) {
+    final job = _jobs[episodeId];
+    if (job != null && !job.isActive) {
+      _jobs.remove(episodeId);
+      notifyListeners();
+    }
+  }
+
+  void cancelTranscription(String episodeId) {
+    _cancelledEpisodes.add(episodeId);
+    final token = _cancelTokens[episodeId];
+    if (token != null && !token.isCancelled) {
+      token.cancel('Cancelled by user');
+    }
+    final current = _jobs[episodeId];
+    if (current != null && current.isActive) {
+      _updateJob(
+        current.copyWith(
+          stage: TranscriptionStage.cancelled,
+          stageLabel: current.completedChunks > 0
+              ? 'Stopped after part ${current.completedChunks}/${current.totalChunks} (saved locally).'
+              : 'Transcription cancelled.',
+          clearProgress: true,
+          logLines: [...current.logLines, 'Cancelled by user.'],
+        ),
+      );
+    }
+  }
+
+  void _updateJob(TranscriptionJobState state) {
+    _jobs[state.episodeId] = state;
+    notifyListeners();
+  }
 
   Future<EpisodeTranscript?> loadTranscript(String episodeId) async {
     await init();
     if (_cache.containsKey(episodeId)) return _cache[episodeId];
 
-    // 1. Check local app storage (user imported, pasted, or adb-pushed JSON)
+    // 1. Check local app storage (user imported, pasted, transcribed, or adb-pushed JSON)
     final file = File(_filePathFor(episodeId));
     if (await file.exists()) {
       try {
@@ -76,7 +250,9 @@ class TranscriptService extends ChangeNotifier {
           notifyListeners();
           return parsed;
         }
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('TranscriptService: failed to parse saved $episodeId.json: $e');
+      }
     }
 
     // 2. Check optional bundled asset (assets/transcripts/<episodeId>.json)
@@ -113,6 +289,7 @@ class TranscriptService extends ChangeNotifier {
     }
     _cache.remove(episodeId);
     _availableIds.remove(episodeId);
+    _jobs.remove(episodeId);
     notifyListeners();
   }
 
@@ -178,78 +355,652 @@ class TranscriptService extends ChangeNotifier {
     return transcript;
   }
 
+  /// Tests connectivity and authentication against the configured Whisper API
+  /// without consuming transcription tokens (uses GET /models when applicable).
+  Future<WhisperConnectionResult> testWhisperEndpoint({
+    required String url,
+    required String apiKey,
+    required String model,
+  }) async {
+    final trimmedUrl = url.trim();
+    final trimmedKey = apiKey.trim();
+    final trimmedModel = model.trim();
+
+    if (trimmedUrl.isEmpty) {
+      return const WhisperConnectionResult(
+        ok: false,
+        title: 'Endpoint URL is empty',
+        details: 'Choose Groq, OpenAI, or enter your Whisper server URL first.',
+        latencyMs: 0,
+      );
+    }
+
+    final uri = Uri.tryParse(trimmedUrl);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+      return WhisperConnectionResult(
+        ok: false,
+        title: 'Invalid Endpoint URL',
+        details: 'Could not parse "$trimmedUrl". Include https:// or http://.',
+        latencyMs: 0,
+      );
+    }
+
+    final isLocal = _isLocalHost(uri.host);
+    if (!isLocal && trimmedKey.isEmpty) {
+      return WhisperConnectionResult(
+        ok: false,
+        title: 'API key missing',
+        details: 'Enter your API key for ${uri.host} before testing.',
+        latencyMs: 0,
+      );
+    }
+
+    // Derive /v1/models check URL for OpenAI/Groq-compatible transcription endpoints
+    String probeUrl = trimmedUrl;
+    final audioIdx = trimmedUrl.indexOf('/audio/transcriptions');
+    if (audioIdx != -1) {
+      probeUrl = '${trimmedUrl.substring(0, audioIdx)}/models';
+    }
+
+    final headers = <String, dynamic>{};
+    if (trimmedKey.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $trimmedKey';
+    }
+
+    final sw = Stopwatch()..start();
+    try {
+      final res = await _dio.get<dynamic>(
+        probeUrl,
+        options: Options(
+          headers: headers,
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 15),
+          validateStatus: (code) => code != null && code < 500,
+        ),
+      );
+      sw.stop();
+      final status = res.statusCode ?? 0;
+
+      if (status == 200) {
+        var modelInfo = 'Auth verified on ${uri.host} (${sw.elapsedMilliseconds} ms).';
+        if (res.data is Map && (res.data as Map)['data'] is List && trimmedModel.isNotEmpty) {
+          final models = ((res.data as Map)['data'] as List)
+              .whereType<Map>()
+              .map((m) => m['id']?.toString() ?? '')
+              .toSet();
+          if (models.isNotEmpty) {
+            if (models.contains(trimmedModel)) {
+              modelInfo =
+                  'Connected to ${uri.host} (${sw.elapsedMilliseconds} ms). Model "$trimmedModel" is available.';
+            } else {
+              final whisperChoices = models
+                  .where((m) => m.toLowerCase().contains('whisper'))
+                  .take(4)
+                  .join(', ');
+              return WhisperConnectionResult(
+                ok: false,
+                title: 'API key works, but model "$trimmedModel" was not found',
+                details: whisperChoices.isNotEmpty
+                    ? 'Available Whisper models on ${uri.host}: $whisperChoices'
+                    : 'Double-check the model name for ${uri.host}.',
+                latencyMs: sw.elapsedMilliseconds,
+              );
+            }
+          }
+        }
+        return WhisperConnectionResult(
+          ok: true,
+          title: 'Connection & API key verified',
+          details: modelInfo,
+          latencyMs: sw.elapsedMilliseconds,
+        );
+      }
+
+      if (status == 401 || status == 403) {
+        return WhisperConnectionResult(
+          ok: false,
+          title: 'Authentication failed (HTTP $status)',
+          details:
+              'The server rejected your API key on ${uri.host}. Check for extra spaces or an expired key.\n${_extractServerMessage(res.data)}',
+          latencyMs: sw.elapsedMilliseconds,
+        );
+      }
+
+      if (isLocal && (status == 404 || status == 405)) {
+        return WhisperConnectionResult(
+          ok: true,
+          title: 'Local server reachable (HTTP $status on /models)',
+          details:
+              '${uri.host}:${uri.port} responded in ${sw.elapsedMilliseconds} ms (some local Whisper servers only expose POST /audio/transcriptions).',
+          latencyMs: sw.elapsedMilliseconds,
+        );
+      }
+
+      return WhisperConnectionResult(
+        ok: false,
+        title: 'Unexpected response (HTTP $status)',
+        details: '${uri.host} returned HTTP $status: ${_extractServerMessage(res.data)}',
+        latencyMs: sw.elapsedMilliseconds,
+      );
+    } catch (e) {
+      sw.stop();
+      final formatted = formatWhisperError(e, endpoint: probeUrl);
+      return WhisperConnectionResult(
+        ok: false,
+        title: formatted.message,
+        details: formatted.details,
+        latencyMs: sw.elapsedMilliseconds,
+      );
+    }
+  }
+
   /// Auto-transcribes an episode using an OpenAI/Groq-compatible Whisper endpoint
-  /// (or a local faster-whisper HTTP server) and stores exact word-level timestamps.
-  Future<EpisodeTranscript> transcribeViaWhisperApi({
+  /// (or a local faster-whisper HTTP server), automatically splitting MP3s >18 MB
+  /// on exact MPEG frame boundaries and saving each completed chunk progressively
+  /// so the user can start reading live after Chunk 1 finishes.
+  Future<EpisodeTranscript?> transcribeViaWhisperApi({
     required Episode episode,
     required DownloadService downloads,
     required ProgressService progress,
   }) async {
     await init();
-    final endpoint = progress.whisperApiUrl;
-    final apiKey = progress.whisperApiKey;
-    final model = progress.whisperModel;
+    final endpoint = progress.whisperApiUrl.trim();
+    final apiKey = progress.whisperApiKey.trim();
+    final model = progress.whisperModel.trim();
+    final uri = Uri.tryParse(endpoint);
+    final hostLabel = uri?.host.isNotEmpty == true ? uri!.host : endpoint;
 
-    if (endpoint.isEmpty) {
-      throw Exception('Configure a Whisper endpoint in Settings first.');
+    if (endpoint.isEmpty || uri == null || !uri.hasScheme) {
+      _updateJob(
+        TranscriptionJobState(
+          episodeId: episode.id,
+          stage: TranscriptionStage.error,
+          stageLabel: 'Configuration required',
+          errorMessage: 'Configure a valid Whisper endpoint URL in Settings first.',
+          errorDetails: 'Current endpoint: "$endpoint"',
+          logLines: const ['Failed: Whisper endpoint URL is missing or invalid.'],
+        ),
+      );
+      return null;
     }
-    final isLocal = endpoint.contains('127.0.0.1') ||
-        endpoint.contains('localhost') ||
-        endpoint.contains('10.0.2.2');
+
+    final isLocal = _isLocalHost(uri.host);
     if (!isLocal && apiKey.isEmpty) {
-      throw Exception(
-        'Add your Groq / OpenAI API key in Settings (or point to a local faster-whisper server).',
+      _updateJob(
+        TranscriptionJobState(
+          episodeId: episode.id,
+          stage: TranscriptionStage.error,
+          stageLabel: 'API key missing',
+          errorMessage:
+              'Add your Groq / OpenAI API key in Settings (or point to a local faster-whisper server).',
+          errorDetails: 'Endpoint $hostLabel requires an Authorization Bearer token.',
+          logLines: ['Failed: No API key configured for $hostLabel.'],
+        ),
+      );
+      return null;
+    }
+
+    _cancelledEpisodes.remove(episode.id);
+    final cancelToken = CancelToken();
+    _cancelTokens[episode.id] = cancelToken;
+
+    final logs = <String>['Target: $hostLabel • model "$model"'];
+    Mp3ChunkPlan? chunkPlan;
+    VoidCallback? downloadListener;
+
+    void setStage({
+      required TranscriptionStage stage,
+      required String label,
+      double? prog,
+      bool clearProgress = false,
+      int? currentChunk,
+      int? totalChunks,
+      int? completedChunks,
+      int? fileSizeBytes,
+      String? logEntry,
+    }) {
+      if (logEntry != null) logs.add(logEntry);
+      final prev = _jobs[episode.id];
+      _updateJob(
+        TranscriptionJobState(
+          episodeId: episode.id,
+          stage: stage,
+          stageLabel: label,
+          progress: clearProgress ? null : (prog ?? prev?.progress),
+          currentChunk: currentChunk ?? prev?.currentChunk ?? 0,
+          totalChunks: totalChunks ?? prev?.totalChunks ?? 1,
+          completedChunks: completedChunks ?? prev?.completedChunks ?? 0,
+          fileSizeBytes: fileSizeBytes ?? prev?.fileSizeBytes ?? 0,
+          logLines: List<String>.unmodifiable(logs),
+        ),
       );
     }
-
-    _transcribingIds.add(episode.id);
-    notifyListeners();
 
     try {
-      // Ensure the audio file is downloaded locally first
+      // Stage 1: Ensure episode MP3 is downloaded locally
       if (!downloads.isDownloaded(episode.id)) {
-        await downloads.downloadEpisode(episode);
+        setStage(
+          stage: TranscriptionStage.downloading,
+          label: 'Downloading episode audio...',
+          prog: 0.0,
+          logEntry: 'Step 1: Downloading ${episode.badgeLabel} MP3 locally...',
+        );
+        downloadListener = () {
+          if (_cancelledEpisodes.contains(episode.id)) return;
+          final p = downloads.progressOf(episode.id);
+          final pct = (p * 100).round();
+          setStage(
+            stage: TranscriptionStage.downloading,
+            label: 'Downloading audio ($pct%)...',
+            prog: p,
+          );
+        };
+        downloads.addListener(downloadListener);
+        try {
+          await downloads.downloadEpisode(episode);
+        } finally {
+          downloads.removeListener(downloadListener);
+          downloadListener = null;
+        }
+        logs.add('Step 1 done: Audio downloaded.');
+      } else {
+        logs.add('Step 1: Using already-downloaded offline MP3.');
       }
+
+      if (_cancelledEpisodes.contains(episode.id)) return null;
+
       final localPath = downloads.getLocalFilePath(episode.id);
-      if (localPath == null) {
-        throw Exception('Could not access downloaded audio file.');
+      if (localPath == null || !await File(localPath).exists()) {
+        throw Exception('Could not access downloaded audio file on device.');
       }
 
-      final formData = FormData.fromMap({
-        'file': await MultipartFile.fromFile(
-          localPath,
-          filename: '${episode.id}.mp3',
-        ),
-        'model': model,
-        'language': 'fr',
-        'response_format': 'verbose_json',
-        'timestamp_granularities[]': ['segment', 'word'],
-      });
-
-      final headers = <String, dynamic>{};
-      if (apiKey.isNotEmpty) {
-        headers['Authorization'] = 'Bearer $apiKey';
-      }
-
-      final response = await _dio.post<dynamic>(
-        endpoint,
-        data: formData,
-        options: Options(headers: headers, responseType: ResponseType.plain),
+      // Stage 2: Check size & split into <=18 MB frame-aligned chunks if needed
+      final fileSize = await File(localPath).length();
+      final sizeMb = (fileSize / (1024 * 1024)).toStringAsFixed(1);
+      setStage(
+        stage: TranscriptionStage.preparing,
+        label: fileSize > kDefaultMaxWhisperChunkBytes
+            ? 'Splitting $sizeMb MB MP3 into frame-aligned chunks...'
+            : 'Preparing $sizeMb MB audio file...',
+        clearProgress: true,
+        fileSizeBytes: fileSize,
+        logEntry: 'Step 2: Audio size is $sizeMb MB.',
       );
 
-      final rawJson = response.data is String
-          ? response.data as String
-          : jsonEncode(response.data);
+      final tempRoot = await getTemporaryDirectory();
+      chunkPlan = await Mp3Chunker.prepareChunks(
+        sourceFilePath: localPath,
+        episodeId: episode.id,
+        tempRootDir: tempRoot,
+        maxChunkBytes: kDefaultMaxWhisperChunkBytes,
+      );
 
-      final parsed = EpisodeTranscript.fromWhisperJson(episode.id, rawJson);
-      if (parsed.isEmpty) {
+      final totalChunks = chunkPlan.chunks.length;
+      if (chunkPlan.wasSplit) {
+        logs.add(
+          'Step 2 done: Split into $totalChunks frame-aligned MP3 parts (each ≤18 MB).',
+        );
+      } else {
+        logs.add('Step 2 done: Single upload ($sizeMb MB, under 25 MB API cap).');
+      }
+
+      // Stage 3..5: Upload & transcribe chunk by chunk, saving progressively!
+      final completedTranscripts = <EpisodeTranscript>[];
+      var lastTailPrompt = '';
+      EpisodeTranscript? latestMerged;
+
+      for (final chunk in chunkPlan.chunks) {
+        if (_cancelledEpisodes.contains(episode.id) || cancelToken.isCancelled) {
+          break;
+        }
+
+        final partNum = chunk.index + 1;
+        final offsetLabel = _formatMs(chunk.startOffsetMs);
+        setStage(
+          stage: TranscriptionStage.uploading,
+          label: 'Uploading ${chunk.sizeMbLabel} to $hostLabel (0%)...',
+          prog: 0.0,
+          currentChunk: partNum,
+          totalChunks: totalChunks,
+          completedChunks: completedTranscripts.length,
+          logEntry:
+              'Part $partNum/$totalChunks: Uploading ${chunk.sizeMbLabel} (starts at $offsetLabel)...',
+        );
+
+        final rawJson = await _postWhisperChunk(
+          endpoint: endpoint,
+          apiKey: apiKey,
+          model: model,
+          chunk: chunk,
+          episodeId: episode.id,
+          prompt: lastTailPrompt,
+          cancelToken: cancelToken,
+          onUploadProgress: (sent, total) {
+            if (_cancelledEpisodes.contains(episode.id)) return;
+            if (total > 0) {
+              final frac = (sent / total).clamp(0.0, 1.0);
+              final pct = (frac * 100).round();
+              if (frac >= 0.999) {
+                setStage(
+                  stage: TranscriptionStage.transcribing,
+                  label: 'Waiting for $hostLabel Whisper...',
+                  clearProgress: true,
+                  currentChunk: partNum,
+                  totalChunks: totalChunks,
+                );
+              } else {
+                setStage(
+                  stage: TranscriptionStage.uploading,
+                  label: 'Uploading ${chunk.sizeMbLabel} ($pct%)...',
+                  prog: frac,
+                  currentChunk: partNum,
+                  totalChunks: totalChunks,
+                );
+              }
+            }
+          },
+        );
+
+        if (_cancelledEpisodes.contains(episode.id) || cancelToken.isCancelled) {
+          break;
+        }
+
+        setStage(
+          stage: TranscriptionStage.saving,
+          label: 'Parsing & saving timestamps...',
+          clearProgress: true,
+          currentChunk: partNum,
+          totalChunks: totalChunks,
+        );
+
+        final parsedChunk = EpisodeTranscript.fromWhisperJson(episode.id, rawJson);
+        if (parsedChunk.isEmpty) {
+          throw Exception(
+            'Whisper returned HTTP 200 but 0 transcript segments for part $partNum/$totalChunks.',
+          );
+        }
+
+        final shifted = parsedChunk.shiftedBy(chunk.startOffsetMs);
+        completedTranscripts.add(shifted);
+        lastTailPrompt = shifted.tailPrompt;
+
+        latestMerged = EpisodeTranscript.mergeChunks(
+          episode.id,
+          completedTranscripts,
+          source: 'whisper',
+        );
+        await saveTranscript(latestMerged);
+
+        logs.add(
+          'Part $partNum/$totalChunks saved (${parsedChunk.segments.length} lines, offset +$offsetLabel).',
+        );
+
+        if (partNum < totalChunks) {
+          setStage(
+            stage: TranscriptionStage.uploading,
+            label: 'Part $partNum/$totalChunks live! Preparing part ${partNum + 1}/$totalChunks...',
+            clearProgress: true,
+            currentChunk: partNum + 1,
+            totalChunks: totalChunks,
+            completedChunks: completedTranscripts.length,
+          );
+        }
+      }
+
+      if (_cancelledEpisodes.contains(episode.id) || cancelToken.isCancelled) {
+        _updateJob(
+          TranscriptionJobState(
+            episodeId: episode.id,
+            stage: TranscriptionStage.cancelled,
+            stageLabel: completedTranscripts.isNotEmpty
+                ? 'Stopped after ${completedTranscripts.length}/$totalChunks parts (saved offline).'
+                : 'Transcription cancelled.',
+            currentChunk: completedTranscripts.length,
+            totalChunks: totalChunks,
+            completedChunks: completedTranscripts.length,
+            fileSizeBytes: fileSize,
+            logLines: List<String>.unmodifiable(logs),
+          ),
+        );
+        return latestMerged;
+      }
+
+      if (latestMerged == null || latestMerged.isEmpty) {
         throw Exception('Whisper returned an empty transcript.');
       }
-      await saveTranscript(parsed);
-      return parsed;
+
+      _updateJob(
+        TranscriptionJobState(
+          episodeId: episode.id,
+          stage: TranscriptionStage.completed,
+          stageLabel:
+              'Complete! ${latestMerged.segments.length} synced lines saved offline.',
+          progress: 1.0,
+          currentChunk: totalChunks,
+          totalChunks: totalChunks,
+          completedChunks: totalChunks,
+          fileSizeBytes: fileSize,
+          logLines: List<String>.unmodifiable(logs),
+        ),
+      );
+      return latestMerged;
+    } catch (e) {
+      if (e is DioException && CancelToken.isCancel(e)) {
+        return _cache[episode.id];
+      }
+      if (_cancelledEpisodes.contains(episode.id)) {
+        return _cache[episode.id];
+      }
+
+      final prev = _jobs[episode.id];
+      final formatted = formatWhisperError(
+        e,
+        endpoint: endpoint,
+        fileSizeBytes: prev?.fileSizeBytes,
+      );
+      logs.add('ERROR at ${prev?.stage.name ?? "start"}: ${formatted.message}');
+
+      _updateJob(
+        TranscriptionJobState(
+          episodeId: episode.id,
+          stage: TranscriptionStage.error,
+          stageLabel: 'Failed at ${prev?.stepSummary ?? "transcription"}',
+          currentChunk: prev?.currentChunk ?? 0,
+          totalChunks: prev?.totalChunks ?? 1,
+          completedChunks: prev?.completedChunks ?? 0,
+          fileSizeBytes: prev?.fileSizeBytes ?? 0,
+          logLines: List<String>.unmodifiable(logs),
+          errorMessage: formatted.message,
+          errorDetails: formatted.details,
+        ),
+      );
+      return null;
     } finally {
-      _transcribingIds.remove(episode.id);
-      notifyListeners();
+      if (downloadListener != null) {
+        downloads.removeListener(downloadListener);
+      }
+      _cancelTokens.remove(episode.id);
+      _cancelledEpisodes.remove(episode.id);
+      if (chunkPlan != null) {
+        await chunkPlan.cleanup();
+      }
     }
+  }
+
+  Future<String> _postWhisperChunk({
+    required String endpoint,
+    required String apiKey,
+    required String model,
+    required Mp3Chunk chunk,
+    required String episodeId,
+    required String prompt,
+    required CancelToken cancelToken,
+    required void Function(int sent, int total) onUploadProgress,
+  }) async {
+    Future<FormData> buildForm({required bool includeGranularities}) async {
+      final form = FormData();
+      form.files.add(
+        MapEntry(
+          'file',
+          await MultipartFile.fromFile(
+            chunk.filePath,
+            filename: '${episodeId}_part${chunk.index + 1}.mp3',
+          ),
+        ),
+      );
+      form.fields.add(MapEntry('model', model));
+      form.fields.add(const MapEntry('language', 'fr'));
+      form.fields.add(const MapEntry('response_format', 'verbose_json'));
+      if (includeGranularities) {
+        // Explicitly repeat exact field name expected by Groq & OpenAI Whisper APIs
+        form.fields.add(const MapEntry('timestamp_granularities[]', 'segment'));
+        form.fields.add(const MapEntry('timestamp_granularities[]', 'word'));
+      }
+      if (prompt.isNotEmpty) {
+        form.fields.add(MapEntry('prompt', prompt));
+      }
+      return form;
+    }
+
+    final headers = <String, dynamic>{};
+    if (apiKey.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $apiKey';
+    }
+
+    try {
+      final response = await _dio.post<dynamic>(
+        endpoint,
+        data: await buildForm(includeGranularities: true),
+        cancelToken: cancelToken,
+        onSendProgress: onUploadProgress,
+        options: Options(headers: headers, responseType: ResponseType.plain),
+      );
+      return response.data is String
+          ? response.data as String
+          : jsonEncode(response.data);
+    } on DioException catch (e) {
+      // Fallback for custom/local servers that return HTTP 400 on timestamp_granularities[]
+      final bodyStr = (e.response?.data ?? '').toString().toLowerCase();
+      if (e.response?.statusCode == 400 &&
+          bodyStr.contains('timestamp_granularities')) {
+        final retry = await _dio.post<dynamic>(
+          endpoint,
+          data: await buildForm(includeGranularities: false),
+          cancelToken: cancelToken,
+          onSendProgress: onUploadProgress,
+          options: Options(headers: headers, responseType: ResponseType.plain),
+        );
+        return retry.data is String
+            ? retry.data as String
+            : jsonEncode(retry.data);
+      }
+      rethrow;
+    }
+  }
+
+  /// Formats Dio/HTTP/local errors into clear user-facing + diagnostic strings.
+  static FormattedWhisperError formatWhisperError(
+    Object error, {
+    String? endpoint,
+    int? fileSizeBytes,
+  }) {
+    final host = endpoint != null ? (Uri.tryParse(endpoint)?.host ?? endpoint) : 'Whisper API';
+
+    if (error is Mp3ChunkException) {
+      return FormattedWhisperError(
+        message: error.message,
+        details: 'MP3 chunking failed for $host.',
+      );
+    }
+
+    if (error is DioException) {
+      final status = error.response?.statusCode;
+      final serverMsg = _extractServerMessage(error.response?.data);
+      final rawSnippet = _truncate((error.response?.data ?? '').toString(), 400);
+
+      if (status != null) {
+        final summary = switch (status) {
+          401 => 'Invalid API key (HTTP 401) on $host. Check your key in Settings.',
+          403 => 'Access forbidden (HTTP 403) on $host. Verify API key permissions/billing.',
+          404 => 'Endpoint or model not found (HTTP 404) on $host. Check URL & model name.',
+          413 =>
+            'File rejected as too large (HTTP 413 Payload Too Large) by $host. Try a smaller chunk cap or local faster-whisper.',
+          429 =>
+            'Rate limit or quota exceeded (HTTP 429) on $host. Wait a moment or check account quota.',
+          400 => 'Request rejected (HTTP 400) by $host${serverMsg.isNotEmpty ? ': $serverMsg' : '.'}',
+          >= 500 => 'Server error (HTTP $status) on $host. Please retry in a moment.',
+          _ => 'HTTP $status from $host${serverMsg.isNotEmpty ? ': $serverMsg' : '.'}',
+        };
+        final details = [
+          'Endpoint: ${endpoint ?? host}',
+          'HTTP Status: $status',
+          if (fileSizeBytes != null && fileSizeBytes > 0)
+            'Episode size: ${(fileSizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB',
+          if (serverMsg.isNotEmpty) 'Server message: $serverMsg',
+          if (rawSnippet.isNotEmpty && rawSnippet != serverMsg) 'Raw response: $rawSnippet',
+        ].join('\n');
+        return FormattedWhisperError(message: summary, details: details);
+      }
+
+      final typeMsg = switch (error.type) {
+        DioExceptionType.connectionTimeout =>
+          'Connection timed out reaching $host. Check internet or server address.',
+        DioExceptionType.sendTimeout =>
+          'Upload timed out sending audio to $host. Connection may be slow.',
+        DioExceptionType.receiveTimeout =>
+          'Timed out waiting for $host to finish transcribing.',
+        DioExceptionType.connectionError =>
+          'Could not connect to $host. Check internet, Wi-Fi, or local server IP.',
+        DioExceptionType.badCertificate =>
+          'SSL/TLS certificate error connecting to $host.',
+        _ => 'Network error communicating with $host: ${error.message ?? error.type.name}',
+      };
+      return FormattedWhisperError(
+        message: typeMsg,
+        details: 'Endpoint: ${endpoint ?? host}\nDioError: ${error.type.name}\n${error.error ?? error.message ?? ''}',
+      );
+    }
+
+    final clean = error.toString().replaceFirst('Exception: ', '');
+    return FormattedWhisperError(
+      message: clean,
+      details: 'Endpoint: ${endpoint ?? host}\nException: $error',
+    );
+  }
+
+  static String _extractServerMessage(dynamic data) {
+    if (data == null) return '';
+    try {
+      final decoded = data is String ? jsonDecode(data) : data;
+      if (decoded is Map) {
+        if (decoded['error'] is Map && decoded['error']['message'] != null) {
+          return decoded['error']['message'].toString();
+        }
+        if (decoded['error'] is String) return decoded['error'] as String;
+        if (decoded['detail'] != null) return decoded['detail'].toString();
+        if (decoded['message'] != null) return decoded['message'].toString();
+      }
+    } catch (_) {}
+    final raw = data.toString().trim();
+    return _truncate(raw, 220);
+  }
+
+  static String _truncate(String s, int maxLen) =>
+      s.length <= maxLen ? s : '${s.substring(0, maxLen)}…';
+
+  static bool _isLocalHost(String host) {
+    final h = host.toLowerCase();
+    return h == 'localhost' ||
+        h == '127.0.0.1' ||
+        h == '10.0.2.2' ||
+        h.startsWith('192.168.') ||
+        h.startsWith('10.');
+  }
+
+  static String _formatMs(int ms) {
+    final secs = (ms / 1000).round();
+    final mins = secs ~/ 60;
+    final rem = secs % 60;
+    return '${mins.toString().padLeft(2, '0')}:${rem.toString().padLeft(2, '0')}';
   }
 }

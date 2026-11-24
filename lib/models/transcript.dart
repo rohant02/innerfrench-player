@@ -11,6 +11,12 @@ class TranscriptWord {
     required this.endMs,
   });
 
+  TranscriptWord shiftedBy(int deltaMs) => TranscriptWord(
+        word: word,
+        startMs: startMs + deltaMs,
+        endMs: endMs + deltaMs,
+      );
+
   Map<String, dynamic> toJson() => {
         'word': word,
         'startMs': startMs,
@@ -44,6 +50,13 @@ class TranscriptSegment {
     required this.text,
     required this.words,
   });
+
+  TranscriptSegment shiftedBy(int deltaMs) => TranscriptSegment(
+        startMs: startMs + deltaMs,
+        endMs: endMs + deltaMs,
+        text: text,
+        words: words.map((w) => w.shiftedBy(deltaMs)).toList(),
+      );
 
   Map<String, dynamic> toJson() => {
         'startMs': startMs,
@@ -116,12 +129,68 @@ class EpisodeTranscript {
 
   bool get isEmpty => segments.isEmpty;
 
-  EpisodeTranscript copyWith({int? offsetMs}) => EpisodeTranscript(
+  EpisodeTranscript copyWith({
+    int? offsetMs,
+    List<TranscriptSegment>? segments,
+    String? source,
+  }) =>
+      EpisodeTranscript(
         episodeId: episodeId,
-        segments: segments,
+        segments: segments ?? this.segments,
         offsetMs: offsetMs ?? this.offsetMs,
-        source: source,
+        source: source ?? this.source,
       );
+
+  /// Returns a copy with all segment & word timestamps shifted by [deltaMs].
+  EpisodeTranscript shiftedBy(int deltaMs) {
+    if (deltaMs == 0) return this;
+    return EpisodeTranscript(
+      episodeId: episodeId,
+      segments: segments.map((s) => s.shiftedBy(deltaMs)).toList(),
+      offsetMs: offsetMs,
+      source: source,
+    );
+  }
+
+  /// Concatenates chronologically ordered chunk transcripts into a single transcript.
+  static EpisodeTranscript mergeChunks(
+    String episodeId,
+    List<EpisodeTranscript> chunks, {
+    String source = 'whisper',
+  }) {
+    final merged = <TranscriptSegment>[];
+    for (final chunk in chunks) {
+      merged.addAll(chunk.segments);
+    }
+    merged.sort((a, b) => a.startMs.compareTo(b.startMs));
+    return EpisodeTranscript(
+      episodeId: episodeId,
+      segments: merged,
+      source: source,
+    );
+  }
+
+  /// Returns the trailing text (~180 chars) to feed as Whisper's prompt for
+  /// smoother punctuation & French proper nouns on the next chunk.
+  String get tailPrompt {
+    if (segments.isEmpty) return '';
+    final buffer = StringBuffer();
+    for (var i = segments.length - 1; i >= 0; i--) {
+      final text = segments[i].text.trim();
+      if (text.isEmpty) continue;
+      if (buffer.isEmpty) {
+        buffer.write(text);
+      } else {
+        final candidate = '$text ${buffer.toString()}';
+        if (candidate.length > 200) break;
+        buffer
+          ..clear()
+          ..write(candidate);
+      }
+    }
+    final result = buffer.toString().trim();
+    return result.length > 200 ? result.substring(result.length - 200) : result;
+  }
 
   Map<String, dynamic> toJson() => {
         'episodeId': episodeId,

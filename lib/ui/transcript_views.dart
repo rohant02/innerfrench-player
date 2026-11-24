@@ -1,4 +1,5 @@
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -34,6 +35,10 @@ class InlineTranscriptCard extends StatefulWidget {
 }
 
 class _InlineTranscriptCardState extends State<InlineTranscriptCard> {
+  bool _showErrorDetails = false;
+  bool _copiedDiagnostics = false;
+  String? _inlineNotice;
+
   @override
   void initState() {
     super.initState();
@@ -44,6 +49,9 @@ class _InlineTranscriptCardState extends State<InlineTranscriptCard> {
   void didUpdateWidget(covariant InlineTranscriptCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.episode.id != widget.episode.id) {
+      _showErrorDetails = false;
+      _copiedDiagnostics = false;
+      _inlineNotice = null;
       widget.transcriptService.loadTranscript(widget.episode.id);
     }
   }
@@ -53,19 +61,14 @@ class _InlineTranscriptCardState extends State<InlineTranscriptCard> {
       final imported =
           await widget.transcriptService.importFromFile(widget.episode.id);
       if (imported != null && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Loaded ${imported.segments.length} synced lines (${imported.source.toUpperCase()})',
-            ),
-          ),
-        );
+        setState(() {
+          _inlineNotice =
+              'Loaded ${imported.segments.length} synced lines (${imported.source.toUpperCase()}).';
+        });
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Import failed: $e')),
-        );
+        setState(() => _inlineNotice = 'Import failed: $e');
       }
     }
   }
@@ -82,39 +85,27 @@ class _InlineTranscriptCardState extends State<InlineTranscriptCard> {
       ),
     );
     if (saved == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Transcript synced! Tap any line to jump.')),
-      );
+      setState(() => _inlineNotice = 'Transcript synced! Tap any line to jump.');
     }
   }
 
   Future<void> _handleAutoTranscribe() async {
-    try {
-      await widget.transcriptService.transcribeViaWhisperApi(
-        episode: widget.episode,
-        downloads: widget.downloadService,
-        progress: widget.progressService,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Word-level transcript generated and saved offline!'),
-          ),
-        );
-      }
-    } catch (e) {
-      if (!mounted) return;
-      final msg = e.toString().replaceFirst('Exception: ', '');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(msg),
-          action: SnackBarAction(
-            label: 'Settings',
-            textColor: InnerFrenchColors.mint,
-            onPressed: widget.onOpenSettings,
-          ),
-        ),
-      );
+    setState(() {
+      _showErrorDetails = false;
+      _copiedDiagnostics = false;
+      _inlineNotice = null;
+    });
+    await widget.transcriptService.transcribeViaWhisperApi(
+      episode: widget.episode,
+      downloads: widget.downloadService,
+      progress: widget.progressService,
+    );
+  }
+
+  Future<void> _copyDiagnostics(TranscriptionJobState job) async {
+    await Clipboard.setData(ClipboardData(text: job.copyableDiagnostics));
+    if (mounted) {
+      setState(() => _copiedDiagnostics = true);
     }
   }
 
@@ -142,8 +133,9 @@ class _InlineTranscriptCardState extends State<InlineTranscriptCard> {
       builder: (context, _) {
         final transcript =
             widget.transcriptService.getLoadedTranscript(widget.episode.id);
-        final isTranscribing =
-            widget.transcriptService.isTranscribing(widget.episode.id);
+        final job = widget.transcriptService.jobStateOf(widget.episode.id);
+        final isTranscribing = job?.isActive ?? false;
+        final hasLiveTranscript = transcript != null && !transcript.isEmpty;
 
         return Container(
           decoration: BoxDecoration(
@@ -186,7 +178,7 @@ class _InlineTranscriptCardState extends State<InlineTranscriptCard> {
                       letterSpacing: 1.2,
                     ),
                   ),
-                  if (transcript != null) ...[
+                  if (hasLiveTranscript) ...[
                     const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -208,7 +200,7 @@ class _InlineTranscriptCardState extends State<InlineTranscriptCard> {
                     ),
                   ],
                   const Spacer(),
-                  if (transcript != null)
+                  if (hasLiveTranscript)
                     FilledButton.tonalIcon(
                       onPressed: _openFullScreen,
                       style: FilledButton.styleFrom(
@@ -230,39 +222,413 @@ class _InlineTranscriptCardState extends State<InlineTranscriptCard> {
                 ],
               ),
               const SizedBox(height: 14),
-              if (isTranscribing)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 24),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: InnerFrenchColors.mint,
-                        ),
-                      ),
-                      SizedBox(width: 12),
-                      Text(
-                        'Generating word-level timestamps...',
-                        style: TextStyle(
-                          color: InnerFrenchColors.cream,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else if (transcript == null || transcript.isEmpty)
+
+              // Compact inline status banner for import/paste notices or finished/stopped jobs
+              if (_inlineNotice != null) ...[
+                _buildNoticePill(
+                  icon: Icons.info_outline_rounded,
+                  color: InnerFrenchColors.mint,
+                  text: _inlineNotice!,
+                  onDismiss: () => setState(() => _inlineNotice = null),
+                ),
+                const SizedBox(height: 10),
+              ] else if (job != null &&
+                  (job.stage == TranscriptionStage.completed ||
+                      job.stage == TranscriptionStage.cancelled)) ...[
+                _buildNoticePill(
+                  icon: job.stage == TranscriptionStage.completed
+                      ? Icons.check_circle_rounded
+                      : Icons.pause_circle_outline_rounded,
+                  color: job.stage == TranscriptionStage.completed
+                      ? InnerFrenchColors.mint
+                      : InnerFrenchColors.amber,
+                  text: job.stageLabel,
+                  onDismiss: () => widget.transcriptService
+                      .dismissJobStatus(widget.episode.id),
+                ),
+                const SizedBox(height: 10),
+              ],
+
+              // Visible inline error box (never hidden behind NowPlayingSheet modal)
+              if (job != null && job.isError) ...[
+                _buildErrorPanel(job),
+                const SizedBox(height: 12),
+              ],
+
+              // Progressive live transcript + active chunking UI
+              if (isTranscribing && !hasLiveTranscript)
+                _buildProgressPanel(job!)
+              else if (!hasLiveTranscript)
                 _buildEmptyState()
-              else
+              else ...[
+                if (isTranscribing) ...[
+                  _buildBackgroundChunkBanner(job!),
+                  const SizedBox(height: 12),
+                ],
                 _buildLivePreview(transcript),
+              ],
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _buildNoticePill({
+    required IconData icon,
+    required Color color,
+    required String text,
+    required VoidCallback onDismiss,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 15, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                color: InnerFrenchColors.cream,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          InkWell(
+            onTap: onDismiss,
+            child: Icon(
+              Icons.close_rounded,
+              size: 15,
+              color: InnerFrenchColors.cream.withValues(alpha: 0.75),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProgressPanel(TranscriptionJobState job) {
+    final recentLogs = job.logLines.length > 4
+        ? job.logLines.sublist(job.logLines.length - 4)
+        : job.logLines;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: InnerFrenchColors.mint.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: InnerFrenchColors.mint,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  job.stepSummary,
+                  style: const TextStyle(
+                    color: InnerFrenchColors.cream,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () =>
+                    widget.transcriptService.cancelTranscription(widget.episode.id),
+                style: TextButton.styleFrom(
+                  foregroundColor: InnerFrenchColors.rose,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'Cancel',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: job.progress,
+              minHeight: 5,
+              backgroundColor: Colors.white.withValues(alpha: 0.14),
+              valueColor: const AlwaysStoppedAnimation(InnerFrenchColors.mint),
+            ),
+          ),
+          if (recentLogs.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            for (final line in recentLogs)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Text(
+                  '• $line',
+                  style: TextStyle(
+                    color: InnerFrenchColors.cream.withValues(alpha: 0.72),
+                    fontSize: 11.5,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBackgroundChunkBanner(TranscriptionJobState job) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.24),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: InnerFrenchColors.mint.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: InnerFrenchColors.mint,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  job.stepSummary,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: InnerFrenchColors.cream,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () =>
+                    widget.transcriptService.cancelTranscription(widget.episode.id),
+                style: TextButton.styleFrom(
+                  foregroundColor: InnerFrenchColors.amber,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'Stop',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: job.progress,
+              minHeight: 3.5,
+              backgroundColor: Colors.white.withValues(alpha: 0.14),
+              valueColor: const AlwaysStoppedAnimation(InnerFrenchColors.mint),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorPanel(TranscriptionJobState job) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: InnerFrenchColors.rose.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: InnerFrenchColors.rose.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.error_outline_rounded,
+                color: InnerFrenchColors.rose,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      job.stageLabel,
+                      style: const TextStyle(
+                        color: InnerFrenchColors.rose,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      job.errorMessage ?? 'Transcription failed.',
+                      style: const TextStyle(
+                        color: InnerFrenchColors.cream,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              InkWell(
+                onTap: () =>
+                    widget.transcriptService.dismissJobStatus(widget.episode.id),
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: InnerFrenchColors.cream.withValues(alpha: 0.75),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              FilledButton.icon(
+                onPressed: _handleAutoTranscribe,
+                style: FilledButton.styleFrom(
+                  backgroundColor: InnerFrenchColors.cream,
+                  foregroundColor: InnerFrenchColors.cobaltDeep,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.refresh_rounded, size: 15),
+                label: const Text(
+                  'Retry',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: widget.onOpenSettings,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: InnerFrenchColors.mint,
+                  side: BorderSide(
+                    color: InnerFrenchColors.mint.withValues(alpha: 0.6),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.settings_rounded, size: 14),
+                label: const Text(
+                  'Settings',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () =>
+                    setState(() => _showErrorDetails = !_showErrorDetails),
+                style: TextButton.styleFrom(
+                  foregroundColor: InnerFrenchColors.cream.withValues(alpha: 0.85),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: Icon(
+                  _showErrorDetails
+                      ? Icons.expand_less_rounded
+                      : Icons.bug_report_outlined,
+                  size: 15,
+                ),
+                label: Text(
+                  _showErrorDetails ? 'Hide trace' : 'Details',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+          if (_showErrorDetails) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SelectableText(
+                    job.copyableDiagnostics,
+                    style: TextStyle(
+                      color: InnerFrenchColors.cream.withValues(alpha: 0.85),
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => _copyDiagnostics(job),
+                      style: TextButton.styleFrom(
+                        foregroundColor: InnerFrenchColors.mint,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: Icon(
+                        _copiedDiagnostics
+                            ? Icons.check_rounded
+                            : Icons.copy_rounded,
+                        size: 14,
+                      ),
+                      label: Text(
+                        _copiedDiagnostics ? 'Copied' : 'Copy diagnostics',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -520,6 +886,8 @@ class _FullTranscriptSheetState extends State<FullTranscriptSheet> {
         builder: (context, _) {
           final transcript =
               widget.transcriptService.getLoadedTranscript(widget.episode.id);
+          final activeJob =
+              widget.transcriptService.jobStateOf(widget.episode.id);
 
           return Column(
             children: [
@@ -676,6 +1044,63 @@ class _FullTranscriptSheetState extends State<FullTranscriptSheet> {
                                 .nudgeOffset(widget.episode.id, 5000),
                           ),
                         ],
+                      ),
+                    ],
+                  ),
+                ),
+              if (activeJob != null && activeJob.isActive)
+                Container(
+                  margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.28),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: InnerFrenchColors.mint.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: InnerFrenchColors.mint,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          activeJob.stepSummary,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: InnerFrenchColors.cream,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => widget.transcriptService
+                            .cancelTranscription(widget.episode.id),
+                        style: TextButton.styleFrom(
+                          foregroundColor: InnerFrenchColors.amber,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text(
+                          'Stop',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                     ],
                   ),

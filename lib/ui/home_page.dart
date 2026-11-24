@@ -143,6 +143,7 @@ class _HomePageState extends State<HomePage> {
       builder: (_) => SettingsSheet(
         downloadService: widget.downloadService,
         progressService: widget.progressService,
+        transcriptService: widget.transcriptService,
       ),
     );
   }

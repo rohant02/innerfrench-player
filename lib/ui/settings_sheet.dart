@@ -2,16 +2,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/download_service.dart';
 import '../services/progress_service.dart';
+import '../services/transcript_service.dart';
 import '../theme/innerfrench_theme.dart';
 
 class SettingsSheet extends StatefulWidget {
   final DownloadService downloadService;
   final ProgressService progressService;
+  final TranscriptService transcriptService;
 
   const SettingsSheet({
     super.key,
     required this.downloadService,
     required this.progressService,
+    required this.transcriptService,
   });
 
   @override
@@ -22,6 +25,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
   late TextEditingController _urlController;
   late TextEditingController _modelController;
   late TextEditingController _keyController;
+
+  bool _testingConnection = false;
+  bool _savedNotice = false;
+  WhisperConnectionResult? _testResult;
 
   @override
   void initState() {
@@ -49,9 +56,31 @@ class _SettingsSheetState extends State<SettingsSheet> {
       model: _modelController.text,
     );
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Transcription settings saved.')),
-      );
+      setState(() => _savedNotice = true);
+    }
+  }
+
+  Future<void> _testConnection() async {
+    setState(() {
+      _testingConnection = true;
+      _savedNotice = false;
+      _testResult = null;
+    });
+    await widget.progressService.saveWhisperConfig(
+      url: _urlController.text,
+      apiKey: _keyController.text,
+      model: _modelController.text,
+    );
+    final result = await widget.transcriptService.testWhisperEndpoint(
+      url: _urlController.text,
+      apiKey: _keyController.text,
+      model: _modelController.text,
+    );
+    if (mounted) {
+      setState(() {
+        _testingConnection = false;
+        _testResult = result;
+      });
     }
   }
 
@@ -231,21 +260,134 @@ class _SettingsSheetState extends State<SettingsSheet> {
               ),
             ),
             const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: _saveWhisper,
-                style: FilledButton.styleFrom(
-                  backgroundColor: InnerFrenchColors.cobalt,
-                  foregroundColor: InnerFrenchColors.cream,
-                  padding: const EdgeInsets.symmetric(vertical: 13),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _testingConnection ? null : _testConnection,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    icon: _testingConnection
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.wifi_tethering_rounded, size: 18),
+                    label: Text(
+                      _testingConnection ? 'Testing...' : 'Test Key',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
                 ),
-                child: const Text(
-                  'Save Transcription Config',
-                  style: TextStyle(fontWeight: FontWeight.w700),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _saveWhisper,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: InnerFrenchColors.cobalt,
+                      foregroundColor: InnerFrenchColors.cream,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    child: const Text(
+                      'Save Config',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (_savedNotice) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: InnerFrenchColors.mint.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: InnerFrenchColors.mint.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.check_circle_rounded,
+                      size: 16,
+                      color: InnerFrenchColors.mint,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Transcription settings saved.',
+                      style: TextStyle(
+                        color: cs.onSurface,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
+            ],
+            if (_testResult != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: (_testResult!.ok
+                          ? InnerFrenchColors.mint
+                          : InnerFrenchColors.rose)
+                      .withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: (_testResult!.ok
+                            ? InnerFrenchColors.mint
+                            : InnerFrenchColors.rose)
+                        .withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          _testResult!.ok
+                              ? Icons.verified_rounded
+                              : Icons.error_outline_rounded,
+                          size: 17,
+                          color: _testResult!.ok
+                              ? InnerFrenchColors.mint
+                              : InnerFrenchColors.rose,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _testResult!.title,
+                            style: TextStyle(
+                              color: cs.onSurface,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _testResult!.details,
+                      style: TextStyle(
+                        color: cs.onSurfaceVariant,
+                        fontSize: 12,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),

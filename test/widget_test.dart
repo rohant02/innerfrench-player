@@ -1,7 +1,11 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:innerfrench_player/main.dart';
+import 'package:innerfrench_player/services/mp3_chunker.dart';
+import 'package:innerfrench_player/services/transcript_service.dart';
 
 void main() {
   test('parseEpisodesXml orders episodes chronologically and extracts metadata', () {
@@ -102,5 +106,148 @@ Bienvenue sur innerFrench
     expect(t.segments.length, 3);
     expect(t.segments.first.startMs, greaterThan(0));
     expect(t.segments.last.endMs, lessThanOrEqualTo(20 * 60 * 1000));
+  });
+
+  test('Mp3Chunker splits MPEG-1 Layer III frames cleanly with exact ms offsets', () {
+    // Build a synthetic MP3: 10-byte ID3v2 header (20 bytes payload) +
+    // 1 Xing VBR metadata frame + 100 valid MPEG-1 Layer III 128kbps 44.1kHz frames.
+    // Each frame is (1152 * 128000) ~/ (8 * 44100) = 417 bytes, duration = 1152/44.1 = 26.12245 ms.
+    const frameSize = 417;
+    const frameCount = 100;
+    final builder = BytesBuilder();
+
+    // ID3v2.3 header with 20-byte payload
+    builder.add([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x14]);
+    builder.add(Uint8List(20));
+
+    // Xing metadata frame (should be skipped when splitting)
+    final xingFrame = Uint8List(frameSize);
+    xingFrame[0] = 0xFF;
+    xingFrame[1] = 0xFB; // MPEG-1, Layer III, no CRC
+    xingFrame[2] = 0x90; // 128 kbps, 44100 Hz, padding=0
+    xingFrame[3] = 0x00;
+    xingFrame.setRange(36, 40, [0x58, 0x69, 0x6E, 0x67]); // "Xing"
+    builder.add(xingFrame);
+
+    // 100 audio frames
+    for (var i = 0; i < frameCount; i++) {
+      final frame = Uint8List(frameSize);
+      frame[0] = 0xFF;
+      frame[1] = 0xFB;
+      frame[2] = 0x90;
+      frame[3] = 0x00;
+      builder.add(frame);
+    }
+
+    final mp3Bytes = builder.toBytes();
+    // Cap at 16,000 bytes -> floor(16000 / 417) = 38 frames per chunk -> 3 chunks (38, 38, 24)
+    final slices = Mp3Chunker.computeFrameAlignedSlices(
+      mp3Bytes,
+      maxChunkBytes: 16000,
+    );
+
+    expect(slices, hasLength(3));
+    expect(slices[0].byteLength, 38 * frameSize);
+    expect(slices[1].byteLength, 38 * frameSize);
+    expect(slices[2].byteLength, 24 * frameSize);
+    expect(slices[0].startOffsetMs, 0);
+    // 38 frames * 26.12245 ms = 992.65 ms -> 993 ms
+    expect(slices[1].startOffsetMs, closeTo(993, 1));
+    // 76 frames * 26.12245 ms = 1985.3 ms -> 1985 ms
+    expect(slices[2].startOffsetMs, closeTo(1985, 1));
+    // Every chunk starts on a valid MPEG frame sync word
+    for (final s in slices) {
+      expect(mp3Bytes[s.startByte], 0xFF);
+      expect(mp3Bytes[s.startByte + 1] & 0xE0, 0xE0);
+    }
+  });
+
+  test('EpisodeTranscript.mergeChunks shifts timestamps and preserves word sync', () {
+    final chunk1 = EpisodeTranscript.fromWhisperJson(
+      'e01',
+      jsonEncode({
+        'segments': [
+          {
+            'start': 1.0,
+            'end': 3.0,
+            'text': 'Bonjour à tous',
+            'words': [
+              {'word': 'Bonjour', 'start': 1.0, 'end': 1.8},
+              {'word': 'à', 'start': 1.8, 'end': 2.0},
+              {'word': 'tous', 'start': 2.0, 'end': 3.0},
+            ],
+          }
+        ],
+      }),
+    );
+
+    final chunk2 = EpisodeTranscript.fromWhisperJson(
+      'e01',
+      jsonEncode({
+        'segments': [
+          {
+            'start': 2.0,
+            'end': 4.5,
+            'text': 'On continue !',
+            'words': [
+              {'word': 'On', 'start': 2.0, 'end': 2.5},
+              {'word': 'continue !', 'start': 2.6, 'end': 4.5},
+            ],
+          }
+        ],
+      }),
+    ).shiftedBy(600000); // +10 minutes
+
+    final merged = EpisodeTranscript.mergeChunks('e01', [chunk1, chunk2]);
+
+    expect(merged.segments, hasLength(2));
+    expect(merged.segments.last.startMs, 602000);
+    expect(merged.segments.last.words.first.startMs, 602000);
+    expect(
+      merged.activeSegmentIndex(const Duration(milliseconds: 603000)),
+      1,
+    );
+    expect(merged.tailPrompt, contains('On continue'));
+  });
+
+  test('TranscriptService.formatWhisperError surfaces HTTP status & JSON message', () {
+    final req = RequestOptions(
+      path: 'https://api.groq.com/openai/v1/audio/transcriptions',
+    );
+    final err401 = DioException(
+      requestOptions: req,
+      type: DioExceptionType.badResponse,
+      response: Response(
+        requestOptions: req,
+        statusCode: 401,
+        data: jsonEncode({
+          'error': {'message': 'Invalid API Key'}
+        }),
+      ),
+    );
+    final err413 = DioException(
+      requestOptions: req,
+      type: DioExceptionType.badResponse,
+      response: Response(
+        requestOptions: req,
+        statusCode: 413,
+        data: 'Request Entity Too Large',
+      ),
+    );
+
+    final f401 = TranscriptService.formatWhisperError(
+      err401,
+      endpoint: req.path,
+    );
+    expect(f401.message, contains('401'));
+    expect(f401.details, contains('Invalid API Key'));
+
+    final f413 = TranscriptService.formatWhisperError(
+      err413,
+      endpoint: req.path,
+      fileSizeBytes: 30 * 1024 * 1024,
+    );
+    expect(f413.message, contains('413'));
+    expect(f413.details, contains('30.0 MB'));
   });
 }
