@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Warm paper cream medallion for crisp contrast on midnight dark splash -->
+    <path
+        android:fillColor="#F6F5F0"
+        android:pathData="M54,18 A36,36 0 1,0 54,90 A36,36 0 1,0 54,18 Z" />
+
+    <!-- Official innerFrench hot-air balloon upper dome (Cobalt #093493) -->
+    <path
+        android:fillColor="#093493"
+        android:pathData="M54,27 C43.5,27 35.8,34.6 35.8,44.6 C35.8,51.2 39.6,56.7 43.6,61.8 L64.4,61.8 C68.4,56.7 72.2,51.2 72.2,44.6 C72.2,34.6 64.5,27 54,27 Z" />
+
+    <!-- Official innerFrench lower cone band (Periwinkle #8498CA) -->
+    <path
+        android:fillColor="#8498CA"
+        android:pathData="M43.6,61.8 L64.4,61.8 L56.7,71.6 L51.3,71.6 Z" />
+
+    <!-- Official innerFrench square basket (Cobalt #093493) -->
+    <path
+        android:fillColor="#093493"
+        android:pathData="M51.4,74.6 L56.6,74.6 L56.6,79.2 L51.4,79.2 Z" />
+</vector>

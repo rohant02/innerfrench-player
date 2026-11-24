@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Monochrome innerFrench hot-air balloon for Android status bar & media notification -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,2.2 C7.8,2.2 4.7,5.2 4.7,9.2 C4.7,11.9 6.3,14.1 7.9,16.1 L16.1,16.1 C17.7,14.1 19.3,11.9 19.3,9.2 C19.3,5.2 16.2,2.2 12,2.2 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.65"
+        android:pathData="M7.9,16.1 L16.1,16.1 L13.1,19.7 L10.9,19.7 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M10.9,20.6 L13.1,20.6 L13.1,22.4 L10.9,22.4 Z" />
+</vector>

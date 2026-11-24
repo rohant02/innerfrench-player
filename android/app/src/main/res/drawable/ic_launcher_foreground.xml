@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Official innerFrench hot-air balloon upper dome (Cobalt #093493) -->
+    <path
+        android:fillColor="#093493"
+        android:pathData="M54,24 C42.2,24 33.5,32.6 33.5,43.8 C33.5,51.2 37.8,57.4 42.3,63.2 L65.7,63.2 C70.2,57.4 74.5,51.2 74.5,43.8 C74.5,32.6 65.8,24 54,24 Z" />
+
+    <!-- Official innerFrench lower cone band (Periwinkle #8498CA) -->
+    <path
+        android:fillColor="#8498CA"
+        android:pathData="M42.3,63.2 L65.7,63.2 L57.0,74.2 L51.0,74.2 Z" />
+
+    <!-- Official innerFrench square basket (Cobalt #093493) -->
+    <path
+        android:fillColor="#093493"
+        android:pathData="M51.1,77.6 L56.9,77.6 L56.9,82.8 L51.1,82.8 Z" />
+</vector>

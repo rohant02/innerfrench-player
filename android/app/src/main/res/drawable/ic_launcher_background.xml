@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Warm innerFrench editorial paper cream base -->
+    <path
+        android:fillColor="#F6F5F0"
+        android:pathData="M0,0h108v108h-108z" />
+
+    <!-- Subtle top dusty-rose horizon accent inspired by the official innerFrench cover -->
+    <path
+        android:fillColor="#CE808D"
+        android:fillAlpha="0.28"
+        android:pathData="M0,0 L108,0 L108,28 L76,22 L44,29 L0,21 Z" />
+
+    <!-- Subtle right mint-teal mountain accent -->
+    <path
+        android:fillColor="#6DCBA9"
+        android:fillAlpha="0.26"
+        android:pathData="M72,22 L108,28 L108,82 L80,68 L74,40 Z" />
+
+    <!-- Subtle bottom-right warm amber glow -->
+    <path
+        android:fillColor="#E0A458"
+        android:fillAlpha="0.24"
+        android:pathData="M74,64 L108,58 L108,108 L64,108 Z" />
+
+    <!-- Clean warm cream card keeping the balloon crisp and legible -->
+    <path
+        android:fillColor="#F6F5F0"
+        android:pathData="M14,18 L86,18 C89,18 91,20 91,23 L91,92 C91,95 89,97 86,97 L14,97 C11,97 9,95 9,92 L9,23 C9,20 11,18 14,18 Z" />
+</vector>

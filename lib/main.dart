@@ -42,6 +42,7 @@ Future<void> main() async {
       androidNotificationChannelName: 'innerFrench Playback',
       androidNotificationChannelDescription:
           'Media controls for innerFrench podcast episodes',
+      androidNotificationIcon: 'drawable/ic_stat_innerfrench',
       notificationColor: InnerFrenchColors.cobalt,
       androidNotificationOngoing: false,
       androidStopForegroundOnPause: false,
@@ -62,7 +63,7 @@ class InnerFrenchApp extends StatelessWidget {
       listenable: progressService,
       builder: (context, _) {
         return MaterialApp(
-          title: 'innerFrench Player',
+          title: 'innerFrench',
           debugShowCheckedModeBanner: false,
           theme: InnerFrenchTheme.light,
           darkTheme: InnerFrenchTheme.dark,
