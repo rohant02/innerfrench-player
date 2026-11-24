@@ -1,0 +1,75 @@
+import 'package:audio_service/audio_service.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'services/audio_handler.dart';
+import 'services/download_service.dart';
+import 'services/feed_service.dart';
+import 'services/progress_service.dart';
+import 'services/transcript_service.dart';
+import 'theme/innerfrench_theme.dart';
+import 'ui/home_page.dart';
+
+export 'models/episode.dart';
+export 'models/transcript.dart';
+
+late PodcastAudioHandler audioHandler;
+late DownloadService downloadService;
+late ProgressService progressService;
+late TranscriptService transcriptService;
+late FeedService feedService;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  downloadService = DownloadService();
+  progressService = ProgressService();
+  transcriptService = TranscriptService();
+  feedService = FeedService();
+
+  await Future.wait([
+    downloadService.init(),
+    progressService.init(),
+    transcriptService.init(),
+  ]);
+
+  audioHandler = await AudioService.init(
+    builder: () => PodcastAudioHandler(
+      downloads: downloadService,
+      progress: progressService,
+    ),
+    config: const AudioServiceConfig(
+      androidNotificationChannelId: 'com.example.innerfrench.audio',
+      androidNotificationChannelName: 'innerFrench Playback',
+      androidNotificationOngoing: true,
+    ),
+  );
+
+  runApp(const InnerFrenchApp());
+}
+
+class InnerFrenchApp extends StatelessWidget {
+  const InnerFrenchApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: progressService,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'innerFrench Player',
+          debugShowCheckedModeBanner: false,
+          theme: InnerFrenchTheme.light,
+          darkTheme: InnerFrenchTheme.dark,
+          themeMode: progressService.themeMode,
+          home: HomePage(
+            audioHandler: audioHandler,
+            feedService: feedService,
+            downloadService: downloadService,
+            progressService: progressService,
+            transcriptService: transcriptService,
+          ),
+        );
+      },
+    );
+  }
+}
