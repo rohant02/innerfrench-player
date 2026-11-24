@@ -68,7 +68,10 @@ innerfrench_player/
 │       └── settings_sheet.dart       # Theme switch, offline storage manager, Whisper API settings
 ├── test/
 │   └── widget_test.dart              # Unit tests for RSS parsing & transcript parsers/sync
+├── .github/
+│   └── ISSUE_TEMPLATE/               # Enforced GitHub Issue Forms (bug, feature, chore; blank disabled)
 └── tools/
+    ├── create_issue.py               # Validated gh CLI helper enforcing standard issue template
     └── transcribe_episode.py         # Companion faster-whisper (CUDA/CPU) word-timestamp generator + adb push
 ```
 
@@ -150,3 +153,48 @@ flutter build apk --release
 - [ ] `flutter test` passes all tests (add/update unit tests in `test/widget_test.dart` for model/parser changes).
 - [ ] `flutter build apk --debug` succeeds whenever native Android files (`AndroidManifest.xml`, `build.gradle.kts`, or plugins in `pubspec.yaml`) are modified.
 - [ ] When testing on emulator/device, verify `adb logcat -d -s flutter:E AndroidRuntime:E` is clean.
+
+---
+
+## 6. GitHub Issues & Tracking Standards
+
+All issues on [`rohant02/innerfrench-player`](https://github.com/rohant02/innerfrench-player) **must** follow the repository's standardized template. Never file freeform or unstructured issues.
+
+### How Enforcement Works
+1. **GitHub Web UI:** `.github/ISSUE_TEMPLATE/` (`bug_report.yml`, `feature_request.yml`, `chore.yml`) with `blank_issues_enabled: false` in `config.yml`.
+2. **CLI / AI Agents:** Always create issues via `python tools/create_issue.py` (which validates required fields, formats checklists, prefixes titles `[Bug]:` / `[Feature]:` / `[Chore]:`, and applies standard labels).
+
+### Required Sections (Every Issue)
+- `### Priority` (`High`, `Medium`, or `Low`)
+- `### Area` (`Audio & Playback`, `Transcripts & Sync`, `UI & Theme`, `Offline & Downloads`, or `Build & Infra`)
+- `### What is the issue?`
+- `### Steps to reproduce` *(required for bugs)*
+- `### Root cause` *(technical cause, hypothesis, or user problem/motivation)*
+- `### Expected outcome`
+- `### Acceptance criteria` *(verifiable `- [ ]` checklist)*
+- `### Affected files / scope`
+- `### Verification plan` *(exact commands/checks as `- [ ]` items)*
+
+### Standard Labels
+- **Type:** `bug`, `enhancement`, `chore`
+- **Priority:** `priority: high`, `priority: medium`, `priority: low`
+- **Area:** `area: audio`, `area: transcripts`, `area: ui`, `area: offline`, `area: infra`
+- **Process:** `needs-format` (for flagging issues missing standard sections)
+
+### Example CLI Usage
+```powershell
+python tools/create_issue.py `
+  --type feature `
+  --title "Add sleep timer to Now Playing sheet" `
+  --priority medium `
+  --area audio `
+  --summary "Allow listeners to auto-pause after 15m/30m/45m or end of episode." `
+  --root-cause "Listeners playing episodes at night have no auto-pause timer and lose their place." `
+  --expected-outcome "NowPlayingSheet includes a sleep timer selector with live countdown." `
+  --ac "Timer presets pause audio cleanly" `
+  --ac "Works in Dark and Cream themes" `
+  --scope "lib/services/audio_handler.dart" `
+  --scope "lib/ui/now_playing_sheet.dart" `
+  --verify "flutter analyze reports 0 issues" `
+  --verify "flutter test passes 100%"
+```

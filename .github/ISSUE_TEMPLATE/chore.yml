@@ -1,0 +1,82 @@
+name: Chore / Tech Debt
+description: Refactoring, CI/CD, signing, documentation, or dependency maintenance.
+title: "[Chore]: "
+labels: ["chore"]
+body:
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - High
+        - Medium
+        - Low
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Audio & Playback
+        - Transcripts & Sync
+        - UI & Theme
+        - Offline & Downloads
+        - Build & Infra
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What is the issue?
+      description: Concise summary of the maintenance, build, or engineering task.
+    validations:
+      required: true
+
+  - type: textarea
+    id: root_cause
+    attributes:
+      label: Root cause
+      description: Why is this work needed now? What risk or friction does it address?
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_outcome
+    attributes:
+      label: Expected outcome
+      description: Concrete state of the repository/tooling once complete.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance criteria
+      description: Checkable `- [ ]` list defining "done".
+      value: |
+        - [ ] Task completed cleanly with no regressions
+        - [ ] Documentation (`AGENTS.md` / `README.md` / `docs/ARCHITECTURE.md`) updated if workflow changed
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Affected files / scope
+      description: Files, workflows, or scripts touched (optional).
+    validations:
+      required: false
+
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification plan
+      description: Commands/checks proving the task succeeded.
+      value: |
+        - [ ] `flutter analyze` reports 0 issues
+        - [ ] `flutter test` passes 100%
+    validations:
+      required: true

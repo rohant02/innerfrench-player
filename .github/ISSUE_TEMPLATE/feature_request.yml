@@ -1,0 +1,96 @@
+name: Feature / Enhancement
+description: Propose a new feature, UX improvement, or French-learning capability.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template to specify new features cleanly with clear motivation, expected outcomes, and testable acceptance criteria.
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - High (core listening/learning priority)
+        - Medium (valuable improvement)
+        - Low (nice to have)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Audio & Playback
+        - Transcripts & Sync
+        - UI & Theme
+        - Offline & Downloads
+        - Build & Infra
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What is the issue?
+      description: Clear summary of the feature or enhancement being requested.
+      placeholder: e.g., Add a sleep timer (15m, 30m, 45m, End of episode) to NowPlayingSheet.
+    validations:
+      required: true
+
+  - type: textarea
+    id: root_cause
+    attributes:
+      label: Root cause
+      description: Why does this gap exist today, and what user problem does it cause?
+      placeholder: e.g., Listeners often play episodes at night; without a sleep timer, playback continues indefinitely and loses their place.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_outcome
+    attributes:
+      label: Expected outcome
+      description: Desired user experience and high-level technical design.
+      placeholder: Users can pick a timer preset from NowPlayingSheet, see the remaining countdown, and audio pauses cleanly when the timer expires.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance criteria
+      description: Concrete, verifiable `- [ ]` checklist items defining "done".
+      value: |
+        - [ ] Core behavior implemented as described in Expected outcome
+        - [ ] Persists/handles edge cases cleanly (offline, app backgrounded, theme switch)
+        - [ ] Styled in both Spotify Midnight (Dark) and innerFrench Cream (Light) themes
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Affected files / scope
+      description: Expected files, packages, and explicit non-goals or constraints.
+      placeholder: |
+        - `lib/services/audio_handler.dart`
+        - `lib/ui/now_playing_sheet.dart`
+        - Non-goal: custom arbitrary minute picker in v1
+    validations:
+      required: false
+
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification plan
+      description: Commands and manual tests required before closing.
+      value: |
+        - [ ] `flutter analyze` reports 0 issues
+        - [ ] `flutter test` passes 100% (including new tests for logic/models)
+        - [ ] Verified visually and functionally on Android emulator/device
+    validations:
+      required: true

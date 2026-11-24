@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Architecture & Onboarding Guide
+    url: https://github.com/rohant02/innerfrench-player/blob/main/docs/ARCHITECTURE.md
+    about: Check current architecture, storage paths, and constraints before filing an issue.
