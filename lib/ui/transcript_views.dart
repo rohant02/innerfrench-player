@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -77,6 +79,7 @@ class _InlineTranscriptCardState extends State<InlineTranscriptCard> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => PasteTranscriptSheet(
         episode: widget.episode,
@@ -960,6 +963,7 @@ class _FullTranscriptSheetState extends State<FullTranscriptSheet> {
                           await showModalBottomSheet<bool>(
                             context: context,
                             isScrollControlled: true,
+                            useSafeArea: true,
                             backgroundColor: Colors.transparent,
                             builder: (_) => PasteTranscriptSheet(
                               episode: widget.episode,
@@ -1270,10 +1274,11 @@ class _CompactTranscriptTransport extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final navBottom = MediaQuery.viewPaddingOf(context).bottom;
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+      padding: EdgeInsets.fromLTRB(20, 12, 20, navBottom + 16),
       decoration: BoxDecoration(
-        color: InnerFrenchColors.midnight.withValues(alpha: 0.85),
+        color: InnerFrenchColors.midnight.withValues(alpha: 0.92),
         border: Border(
           top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
         ),
@@ -1309,7 +1314,7 @@ class _CompactTranscriptTransport extends StatelessWidget {
                 icon: const Icon(Icons.forward_10_rounded,
                     color: InnerFrenchColors.cream, size: 28),
                 onPressed: () =>
-                    audioHandler.skipBy(const Duration(seconds: 15)),
+                    audioHandler.skipBy(const Duration(seconds: 10)),
               ),
             ],
           );
@@ -1380,18 +1385,22 @@ class _PasteTranscriptSheetState extends State<PasteTranscriptSheet> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final media = MediaQuery.of(context);
+    final bottomSpace =
+        math.max(media.viewInsets.bottom, media.viewPadding.bottom);
 
     return Container(
-      padding: EdgeInsets.fromLTRB(20, 14, 20, bottomInset + 20),
+      constraints: BoxConstraints(maxHeight: media.size.height * 0.9),
+      padding: EdgeInsets.fromLTRB(20, 14, 20, bottomSpace + 20),
       decoration: BoxDecoration(
         color: cs.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
           Center(
             child: Container(
               width: 40,
@@ -1462,6 +1471,7 @@ class _PasteTranscriptSheetState extends State<PasteTranscriptSheet> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

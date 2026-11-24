@@ -139,6 +139,7 @@ class _HomePageState extends State<HomePage> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => SettingsSheet(
         downloadService: widget.downloadService,
@@ -566,7 +567,12 @@ class _HomePageState extends State<HomePage> {
                       )
                     else
                       SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 116),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          4,
+                          16,
+                          116 + MediaQuery.viewPaddingOf(context).bottom,
+                        ),
                         sliver: SliverList.separated(
                           itemCount: visible.length,
                           separatorBuilder: (_, _) =>

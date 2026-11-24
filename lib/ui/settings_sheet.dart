@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../services/download_service.dart';
@@ -87,10 +89,13 @@ class _SettingsSheetState extends State<SettingsSheet> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final media = MediaQuery.of(context);
+    final bottomSpace =
+        math.max(media.viewInsets.bottom, media.viewPadding.bottom);
 
     return Container(
-      padding: EdgeInsets.fromLTRB(20, 14, 20, bottomInset + 24),
+      constraints: BoxConstraints(maxHeight: media.size.height * 0.92),
+      padding: EdgeInsets.fromLTRB(20, 14, 20, bottomSpace + 24),
       decoration: BoxDecoration(
         color: cs.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
