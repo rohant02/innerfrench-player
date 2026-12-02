@@ -107,8 +107,8 @@ List<Episode> parseEpisodesXml(
       final cleanGuid = guid.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
       stableId = cleanGuid.isNotEmpty
           ? 'lf_$cleanGuid'
-          : 'lf_ep_${audioUrl.hashCode.abs()}';
-    } else {
+          : 'lf_ep_${stableHashHex(audioUrl)}';
+    } else if (source == PodcastSource.innerFrench) {
       final numberMatch = RegExp(r'^E(\d+)\b[\s:\-–]*', caseSensitive: false)
           .firstMatch(rawTitle);
       epNumber = numberMatch != null
@@ -119,7 +119,21 @@ List<Episode> parseEpisodesXml(
           : rawTitle;
       stableId = numberMatch != null
           ? 'e${epNumber.toString().padLeft(2, '0')}'
-          : 'ep_${(guid.isNotEmpty ? guid.hashCode : audioUrl.hashCode).abs()}';
+          : 'ep_${stableHashHex(guid.isNotEmpty ? guid : audioUrl)}';
+    } else {
+      final numberMatch = RegExp(
+        r'^(?:E|Ep\.?|Episode\s+|#)(\d+)\b[\s:\-–—]*',
+        caseSensitive: false,
+      ).firstMatch(rawTitle);
+      epNumber = numberMatch != null
+          ? int.tryParse(numberMatch.group(1)!) ?? (i + 1)
+          : (i + 1);
+      final stripped = numberMatch != null
+          ? rawTitle.substring(numberMatch.end).trim()
+          : rawTitle;
+      cleanTitle = stripped.isNotEmpty ? stripped : rawTitle;
+      final seed = guid.isNotEmpty ? guid : audioUrl;
+      stableId = '${source.id}_${stableHashHex(seed)}';
     }
 
     final rawDesc =
@@ -210,12 +224,17 @@ String? _extractTranscriptUrl(
   String html, {
   PodcastSource source = PodcastSource.innerFrench,
 }) {
+  if (source.websiteDomain.isEmpty) {
+    return source.websiteUrl.isNotEmpty ? source.websiteUrl : null;
+  }
   final escapedDomain = RegExp.escape(source.websiteDomain);
   final match = RegExp(
     '''href=['"](https?://[^'"]*$escapedDomain[^'"]*)['"]''',
     caseSensitive: false,
   ).firstMatch(html);
-  if (match == null) return source.websiteUrl;
+  if (match == null) {
+    return source.websiteUrl.isNotEmpty ? source.websiteUrl : null;
+  }
   var url = match.group(1)!.replaceAll('&amp;', '&');
   // Fix occasional duplicate host in feed (e.g. https://innerfrench.com/https://innerfrench.com/...)
   final secondHttp = url.indexOf('https://', 8);

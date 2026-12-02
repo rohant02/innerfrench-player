@@ -5,10 +5,12 @@ import '../models/episode.dart';
 import '../services/audio_handler.dart';
 import '../services/download_service.dart';
 import '../services/feed_service.dart';
+import '../services/podcast_search_service.dart';
 import '../services/progress_service.dart';
 import '../services/transcript_service.dart';
 import '../theme/innerfrench_theme.dart';
 import 'now_playing_sheet.dart';
+import 'podcast_search_sheet.dart';
 import 'settings_sheet.dart';
 
 enum _EpisodeFilter { all, downloaded, inProgress, unplayed }
@@ -19,6 +21,7 @@ class HomePage extends StatefulWidget {
   final DownloadService downloadService;
   final ProgressService progressService;
   final TranscriptService transcriptService;
+  final PodcastSearchService podcastSearchService;
 
   const HomePage({
     super.key,
@@ -27,6 +30,7 @@ class HomePage extends StatefulWidget {
     required this.downloadService,
     required this.progressService,
     required this.transcriptService,
+    required this.podcastSearchService,
   });
 
   @override
@@ -176,6 +180,22 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  void _openPodcastSearch() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => PodcastSearchSheet(
+        searchService: widget.podcastSearchService,
+        progressService: widget.progressService,
+        onSelectPodcast: (source) {
+          _selectSource(source);
+        },
+      ),
+    );
+  }
+
   Future<void> _onTapPlayEpisode(Episode ep) async {
     try {
       await widget.audioHandler.playEpisode(ep);
@@ -201,6 +221,10 @@ class _HomePageState extends State<HomePage> {
           widget.transcriptService,
         ]),
         builder: (context, _) {
+          final allSources = widget.progressService.allPodcasts;
+          if (!allSources.contains(_selectedSource)) {
+            _selectedSource = widget.progressService.selectedPodcast;
+          }
           final visible = _filteredEpisodes();
           final heroTarget = _heroPlayTarget();
           final downloadedCount = _allEpisodes
@@ -235,6 +259,14 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       actions: [
+                        IconButton(
+                          tooltip: 'Discover & add podcasts',
+                          icon: const Icon(
+                            Icons.add_circle_outline_rounded,
+                            color: InnerFrenchColors.cream,
+                          ),
+                          onPressed: _openPodcastSearch,
+                        ),
                         IconButton(
                           tooltip: isDark
                               ? 'Switch to innerFrench Cream theme'
@@ -300,19 +332,31 @@ class _HomePageState extends State<HomePage> {
                                     ),
                                     child: ClipRRect(
                                       borderRadius: BorderRadius.circular(16),
-                                      child: Image.network(
-                                        heroArtworkUrl,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, _, _) => Container(
-                                          color: InnerFrenchColors.cream,
-                                          alignment: Alignment.center,
-                                          child: const Icon(
-                                            Icons.podcasts_rounded,
-                                            color: InnerFrenchColors.cobalt,
-                                            size: 48,
-                                          ),
-                                        ),
-                                      ),
+                                      child: heroArtworkUrl.isNotEmpty
+                                          ? Image.network(
+                                              heroArtworkUrl,
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (_, _, _) =>
+                                                  Container(
+                                                color: InnerFrenchColors.cream,
+                                                alignment: Alignment.center,
+                                                child: const Icon(
+                                                  Icons.podcasts_rounded,
+                                                  color:
+                                                      InnerFrenchColors.cobalt,
+                                                  size: 48,
+                                                ),
+                                              ),
+                                            )
+                                          : Container(
+                                              color: InnerFrenchColors.cream,
+                                              alignment: Alignment.center,
+                                              child: const Icon(
+                                                Icons.podcasts_rounded,
+                                                color: InnerFrenchColors.cobalt,
+                                                size: 48,
+                                              ),
+                                            ),
                                     ),
                                   ),
                                   const SizedBox(width: 16),
@@ -454,8 +498,10 @@ class _HomePageState extends State<HomePage> {
                         child: Column(
                           children: [
                             _PodcastSwitcher(
+                              sources: allSources,
                               selected: _selectedSource,
                               onSelected: _selectSource,
+                              onAddPodcast: _openPodcastSearch,
                             ),
                             const SizedBox(height: 12),
                             TextField(
@@ -735,17 +781,102 @@ class _HomePageState extends State<HomePage> {
 }
 
 class _PodcastSwitcher extends StatelessWidget {
+  final List<PodcastSource> sources;
   final PodcastSource selected;
   final ValueChanged<PodcastSource> onSelected;
+  final VoidCallback onAddPodcast;
 
   const _PodcastSwitcher({
+    required this.sources,
     required this.selected,
     required this.onSelected,
+    required this.onAddPodcast,
   });
+
+  Widget _buildPill(
+    BuildContext context,
+    PodcastSource source, {
+    required bool expand,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final isSelected = source == selected;
+    final pill = GestureDetector(
+      onTap: () => onSelected(source),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+        decoration: BoxDecoration(
+          color: isSelected ? InnerFrenchColors.cobalt : Colors.transparent,
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: Row(
+          mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.podcasts_rounded,
+              size: 16,
+              color:
+                  isSelected ? InnerFrenchColors.mint : cs.onSurfaceVariant,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                source.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: isSelected ? InnerFrenchColors.cream : cs.onSurface,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return expand ? Expanded(child: pill) : pill;
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final addBtn = InkWell(
+      onTap: onAddPodcast,
+      borderRadius: BorderRadius.circular(11),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+        decoration: BoxDecoration(
+          color: InnerFrenchColors.cobalt.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.add_rounded,
+              size: 16,
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? InnerFrenchColors.mint
+                  : InnerFrenchColors.cobalt,
+            ),
+            const SizedBox(width: 2),
+            Text(
+              'Add',
+              style: TextStyle(
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? InnerFrenchColors.mint
+                    : InnerFrenchColors.cobalt,
+                fontWeight: FontWeight.w800,
+                fontSize: 12.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
 
     return Container(
       padding: const EdgeInsets.all(4),
@@ -753,53 +884,31 @@ class _PodcastSwitcher extends StatelessWidget {
         color: cs.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Row(
-        children: PodcastSource.values.map((source) {
-          final isSelected = source == selected;
-          return Expanded(
-            child: GestureDetector(
-              onTap: () => onSelected(source),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
-                decoration: BoxDecoration(
-                  color:
-                      isSelected ? InnerFrenchColors.cobalt : Colors.transparent,
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.podcasts_rounded,
-                      size: 16,
-                      color: isSelected
-                          ? InnerFrenchColors.mint
-                          : cs.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        source.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: isSelected
-                              ? InnerFrenchColors.cream
-                              : cs.onSurface,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                        ),
+      child: sources.length <= 2
+          ? Row(
+              children: [
+                ...sources.map((s) => _buildPill(context, s, expand: true)),
+                const SizedBox(width: 4),
+                addBtn,
+              ],
+            )
+          : SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ...sources.map(
+                    (s) => Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 160),
+                        child: _buildPill(context, s, expand: false),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  addBtn,
+                ],
               ),
             ),
-          );
-        }).toList(),
-      ),
     );
   }
 }

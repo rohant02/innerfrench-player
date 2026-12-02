@@ -5,7 +5,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:innerfrench_player/main.dart';
 import 'package:innerfrench_player/services/mp3_chunker.dart';
+import 'package:innerfrench_player/services/podcast_search_service.dart';
+import 'package:innerfrench_player/services/progress_service.dart';
 import 'package:innerfrench_player/services/transcript_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   test('parseEpisodesXml orders episodes chronologically and extracts metadata', () {
@@ -305,5 +308,144 @@ Bienvenue sur innerFrench
     );
     expect(f413.message, contains('413'));
     expect(f413.details, contains('30.0 MB'));
+  });
+
+  test('PodcastSearchService parses Apple Podcasts Search API JSON and filters invalid feeds', () {
+    final payload = jsonEncode({
+      'resultCount': 4,
+      'results': [
+        {
+          'collectionName': 'Coffee Break French',
+          'artistName': 'Coffee Break Languages',
+          'feedUrl': 'https://feeds.acast.com/public/shows/coffee-break-french',
+          'artworkUrl600': 'https://example.com/cbf-600.jpg',
+          'primaryGenreName': 'Language Learning',
+          'trackCount': 120,
+          'collectionViewUrl': 'https://podcasts.apple.com/podcast/id123',
+        },
+        {
+          // Duplicate feed URL with trailing slash & uppercase -> should be deduplicated
+          'collectionName': 'Coffee Break French Duplicate',
+          'artistName': 'Coffee Break Languages',
+          'feedUrl': 'HTTPS://FEEDS.ACAST.COM/PUBLIC/SHOWS/COFFEE-BREAK-FRENCH/',
+          'artworkUrl100': 'https://example.com/cbf-100.jpg',
+        },
+        {
+          // Missing feedUrl -> should be skipped
+          'collectionName': 'No Feed Podcast',
+          'artistName': 'Unknown',
+        },
+        {
+          'collectionName': 'Transfert',
+          'artistName': 'Slate.fr',
+          'feedUrl': 'https://feeds.megaphone.fm/transfert',
+          'artworkUrl100': 'https://example.com/transfert.jpg',
+          'trackCount': 350,
+        },
+      ],
+    });
+
+    final results = PodcastSearchService.parseAppleSearchResponse(payload);
+    expect(results, hasLength(2));
+    expect(results.first.title, 'Coffee Break French');
+    expect(results.first.artist, 'Coffee Break Languages');
+    expect(results.first.artworkUrl, 'https://example.com/cbf-600.jpg');
+    expect(results.first.episodeCount, 120);
+    expect(results.first.genre, 'Language Learning');
+
+    final source = results.first.toPodcastSource();
+    expect(source.isBuiltIn, isFalse);
+    expect(source.id, startsWith('custom_'));
+    expect(source.name, 'Coffee Break French');
+    expect(source.websiteDomain, 'podcasts.apple.com');
+  });
+
+  test('PodcastSearchService inspects RSS XML and namespaces custom episode IDs', () {
+    const customXml = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+  <channel>
+    <title>Transfert</title>
+    <link>https://www.slate.fr/audio/transfert/</link>
+    <itunes:author>Slate.fr</itunes:author>
+    <itunes:subtitle>Des histoires vraies et étonnantes.</itunes:subtitle>
+    <itunes:image href="https://example.com/transfert-cover.jpg" />
+    <item>
+      <title>Episode 2 - Second Story</title>
+      <guid>story-2</guid>
+      <enclosure url="https://example.com/2.mp3" length="15000000" type="audio/mpeg" />
+      <itunes:duration>25:00</itunes:duration>
+    </item>
+    <item>
+      <title>Episode 1 - First Story</title>
+      <guid>story-1</guid>
+      <enclosure url="https://example.com/1.mp3" length="12000000" type="audio/mpeg" />
+      <itunes:duration>20:00</itunes:duration>
+    </item>
+  </channel>
+</rss>
+''';
+
+    final preview = PodcastSearchService.parseRssChannelMetadata(
+      customXml,
+      'https://feeds.megaphone.fm/transfert',
+    );
+    expect(preview.episodeCount, 2);
+    expect(preview.source.name, 'Transfert');
+    expect(preview.source.artist, 'Slate.fr');
+    expect(preview.source.defaultArtworkUrl, 'https://example.com/transfert-cover.jpg');
+    expect(preview.source.websiteDomain, 'www.slate.fr');
+
+    final episodes = parseEpisodesXml(customXml, source: preview.source);
+    expect(episodes, hasLength(2));
+    expect(episodes.first.id, startsWith('${preview.source.id}_'));
+    expect(episodes.first.cleanTitle, 'First Story');
+    expect(episodes.last.cleanTitle, 'Second Story');
+    expect(episodes.first.id, isNot(episodes.last.id));
+
+    expect(
+      () => PodcastSearchService.parseRssChannelMetadata(
+        '<rss><channel><title>Empty</title></channel></rss>',
+        'https://example.com/empty.xml',
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('ProgressService persists custom podcasts and resets selection on removal', () async {
+    SharedPreferences.setMockInitialValues({});
+    final service = ProgressService();
+    await service.init();
+
+    expect(service.allPodcasts, hasLength(2));
+
+    final custom = PodcastSource.custom(
+      name: 'Transfert',
+      feedUrl: 'https://feeds.megaphone.fm/transfert',
+      artist: 'Slate.fr',
+      artworkUrl: 'https://example.com/transfert.jpg',
+    );
+
+    await service.addCustomPodcast(custom);
+    expect(service.customPodcasts, hasLength(1));
+    expect(
+      service.isSubscribedFeedUrl('HTTPS://FEEDS.MEGAPHONE.FM/TRANSFERT/'),
+      isTrue,
+    );
+
+    await service.setSelectedPodcast(custom);
+    expect(service.selectedPodcast, custom);
+
+    // Reload a fresh ProgressService instance from SharedPreferences
+    final reloaded = ProgressService();
+    await reloaded.init();
+    expect(reloaded.customPodcasts, hasLength(1));
+    expect(reloaded.selectedPodcast.id, custom.id);
+    expect(reloaded.selectedPodcast.name, 'Transfert');
+
+    // Removing the selected custom podcast falls back cleanly to innerFrench
+    await reloaded.removeCustomPodcast(custom.id);
+    expect(reloaded.customPodcasts, isEmpty);
+    expect(reloaded.selectedPodcast, PodcastSource.innerFrench);
   });
 }

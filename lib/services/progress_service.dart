@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -27,6 +29,7 @@ class ProgressService extends ChangeNotifier {
   static const _kThemeModeKey = 'app_theme_mode';
   static const _kLastEpisodeKey = 'last_played_episode_id';
   static const _kSelectedPodcastKey = 'selected_podcast_id';
+  static const _kCustomPodcastsKey = 'custom_podcast_sources_v1';
   static const _kWhisperUrlKey = 'whisper_api_url';
   static const _kWhisperKeyKey = 'whisper_api_key';
   static const _kWhisperModelKey = 'whisper_api_model';
@@ -37,6 +40,13 @@ class ProgressService extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.dark;
   ThemeMode get themeMode => _themeMode;
 
+  final List<PodcastSource> _customPodcasts = [];
+  List<PodcastSource> get customPodcasts => List.unmodifiable(_customPodcasts);
+  List<PodcastSource> get allPodcasts => [
+        ...PodcastSource.builtIn,
+        ..._customPodcasts,
+      ];
+
   PodcastSource _selectedPodcast = PodcastSource.innerFrench;
   PodcastSource get selectedPodcast => _selectedPodcast;
 
@@ -45,10 +55,80 @@ class ProgressService extends ChangeNotifier {
     _prefs = await SharedPreferences.getInstance();
     final savedTheme = _prefs.getString(_kThemeModeKey);
     _themeMode = savedTheme == 'light' ? ThemeMode.light : ThemeMode.dark;
+    _loadCustomPodcastsFromPrefs();
     _selectedPodcast = PodcastSource.fromId(
       _prefs.getString(_kSelectedPodcastKey),
+      all: allPodcasts,
     );
     _initialized = true;
+    notifyListeners();
+  }
+
+  void _loadCustomPodcastsFromPrefs() {
+    _customPodcasts.clear();
+    final raw = _prefs.getString(_kCustomPodcastsKey);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        final seenUrls = PodcastSource.builtIn
+            .map((p) => normalizeFeedUrl(p.feedUrl))
+            .toSet();
+        for (final item in decoded) {
+          if (item is Map<String, dynamic>) {
+            final parsed = PodcastSource.fromJson(item);
+            final normUrl = normalizeFeedUrl(parsed.feedUrl);
+            if (normUrl.isNotEmpty && seenUrls.add(normUrl)) {
+              _customPodcasts.add(parsed);
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // Ignore malformed legacy data
+    }
+  }
+
+  Future<void> _persistCustomPodcasts() async {
+    final encoded = jsonEncode(_customPodcasts.map((p) => p.toJson()).toList());
+    await _prefs.setString(_kCustomPodcastsKey, encoded);
+  }
+
+  bool isSubscribedFeedUrl(String feedUrl) {
+    final target = normalizeFeedUrl(feedUrl);
+    if (target.isEmpty) return false;
+    return allPodcasts.any((p) => normalizeFeedUrl(p.feedUrl) == target);
+  }
+
+  PodcastSource? findPodcastByFeedUrl(String feedUrl) {
+    final target = normalizeFeedUrl(feedUrl);
+    if (target.isEmpty) return null;
+    for (final p in allPodcasts) {
+      if (normalizeFeedUrl(p.feedUrl) == target) return p;
+    }
+    return null;
+  }
+
+  Future<PodcastSource> addCustomPodcast(PodcastSource source) async {
+    await init();
+    final existing = findPodcastByFeedUrl(source.feedUrl);
+    if (existing != null) return existing;
+    _customPodcasts.add(source);
+    await _persistCustomPodcasts();
+    notifyListeners();
+    return source;
+  }
+
+  Future<void> removeCustomPodcast(String podcastId) async {
+    await init();
+    final before = _customPodcasts.length;
+    _customPodcasts.removeWhere((p) => p.id == podcastId && !p.isBuiltIn);
+    if (_customPodcasts.length == before) return;
+    await _persistCustomPodcasts();
+    if (_selectedPodcast.id == podcastId) {
+      _selectedPodcast = PodcastSource.innerFrench;
+      await _prefs.setString(_kSelectedPodcastKey, _selectedPodcast.id);
+    }
     notifyListeners();
   }
 

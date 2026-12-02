@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'services/audio_handler.dart';
 import 'services/download_service.dart';
 import 'services/feed_service.dart';
+import 'services/podcast_search_service.dart';
 import 'services/progress_service.dart';
 import 'services/transcript_service.dart';
 import 'theme/innerfrench_theme.dart';
@@ -17,6 +18,7 @@ late DownloadService downloadService;
 late ProgressService progressService;
 late TranscriptService transcriptService;
 late FeedService feedService;
+late PodcastSearchService podcastSearchService;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,6 +27,7 @@ Future<void> main() async {
   progressService = ProgressService();
   transcriptService = TranscriptService();
   feedService = FeedService();
+  podcastSearchService = PodcastSearchService();
 
   await Future.wait([
     downloadService.init(),
@@ -74,6 +77,7 @@ class InnerFrenchApp extends StatelessWidget {
             downloadService: downloadService,
             progressService: progressService,
             transcriptService: transcriptService,
+            podcastSearchService: podcastSearchService,
           ),
         );
       },
