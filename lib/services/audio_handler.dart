@@ -67,7 +67,7 @@ class PodcastAudioHandler extends BaseAudioHandler with SeekHandler {
     }
 
     currentEpisodeNotifier.value = episode;
-    await progress.setLastPlayedEpisodeId(episode.id);
+    await progress.setLastPlayedEpisodeId(episode.id, source: episode.source);
 
     final localPath = downloads.getLocalFilePath(episode.id);
     final isLocal = localPath != null;
@@ -77,8 +77,8 @@ class PodcastAudioHandler extends BaseAudioHandler with SeekHandler {
       MediaItem(
         id: episode.audioUrl,
         title: episode.title,
-        artist: 'innerFrench',
-        album: 'Intermediate French Podcast',
+        artist: episode.source.artist,
+        album: episode.source.album,
         duration: episode.duration > Duration.zero ? episode.duration : null,
         artUri: Uri.tryParse(episode.artworkUrl),
       ),

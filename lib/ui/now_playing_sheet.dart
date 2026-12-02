@@ -110,7 +110,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'innerFrench • ${episode.badgeLabel}',
+                              '${episode.source.name} • ${episode.badgeLabel}',
                               style: TextStyle(
                                 color: cs.onSurface,
                                 fontSize: 13,
@@ -233,7 +233,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet> {
                         const SizedBox(height: 6),
                         Text(
                           [
-                            'innerFrench',
+                            episode.source.name,
                             if (episode.pubDateLabel.isNotEmpty)
                               episode.pubDateLabel,
                             if (episode.durationLabel.isNotEmpty)

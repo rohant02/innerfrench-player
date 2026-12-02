@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/podcast_source.dart';
+
 class EpisodeProgress {
   final int positionMs;
   final int durationMs;
@@ -24,6 +26,7 @@ class EpisodeProgress {
 class ProgressService extends ChangeNotifier {
   static const _kThemeModeKey = 'app_theme_mode';
   static const _kLastEpisodeKey = 'last_played_episode_id';
+  static const _kSelectedPodcastKey = 'selected_podcast_id';
   static const _kWhisperUrlKey = 'whisper_api_url';
   static const _kWhisperKeyKey = 'whisper_api_key';
   static const _kWhisperModelKey = 'whisper_api_model';
@@ -34,12 +37,26 @@ class ProgressService extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.dark;
   ThemeMode get themeMode => _themeMode;
 
+  PodcastSource _selectedPodcast = PodcastSource.innerFrench;
+  PodcastSource get selectedPodcast => _selectedPodcast;
+
   Future<void> init() async {
     if (_initialized) return;
     _prefs = await SharedPreferences.getInstance();
     final savedTheme = _prefs.getString(_kThemeModeKey);
     _themeMode = savedTheme == 'light' ? ThemeMode.light : ThemeMode.dark;
+    _selectedPodcast = PodcastSource.fromId(
+      _prefs.getString(_kSelectedPodcastKey),
+    );
     _initialized = true;
+    notifyListeners();
+  }
+
+  Future<void> setSelectedPodcast(PodcastSource source) async {
+    await init();
+    if (_selectedPodcast == source) return;
+    _selectedPodcast = source;
+    await _prefs.setString(_kSelectedPodcastKey, source.id);
     notifyListeners();
   }
 
@@ -56,9 +73,23 @@ class ProgressService extends ChangeNotifier {
   String? get lastPlayedEpisodeId =>
       _initialized ? _prefs.getString(_kLastEpisodeKey) : null;
 
-  Future<void> setLastPlayedEpisodeId(String episodeId) async {
+  String? lastPlayedEpisodeIdFor(PodcastSource source) {
+    if (!_initialized) return null;
+    final perSource = _prefs.getString('${_kLastEpisodeKey}_${source.id}');
+    if (perSource != null) return perSource;
+    if (source == PodcastSource.innerFrench) {
+      return _prefs.getString(_kLastEpisodeKey);
+    }
+    return null;
+  }
+
+  Future<void> setLastPlayedEpisodeId(
+    String episodeId, {
+    PodcastSource source = PodcastSource.innerFrench,
+  }) async {
     await init();
     await _prefs.setString(_kLastEpisodeKey, episodeId);
+    await _prefs.setString('${_kLastEpisodeKey}_${source.id}', episodeId);
   }
 
   EpisodeProgress getProgress(String episodeId) {

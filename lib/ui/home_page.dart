@@ -36,19 +36,26 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final TextEditingController _searchController = TextEditingController();
 
-  List<Episode> _allEpisodes = [];
-  bool _loading = true;
-  bool _fromCache = false;
-  String? _error;
+  late PodcastSource _selectedSource;
+  final Map<PodcastSource, List<Episode>> _episodesBySource = {};
+  final Map<PodcastSource, bool> _loadingBySource = {};
+  final Map<PodcastSource, bool> _fromCacheBySource = {};
+  final Map<PodcastSource, String?> _errorBySource = {};
 
   String _query = '';
   _EpisodeFilter _filter = _EpisodeFilter.all;
   bool _newestFirst = false; // Default E01 first as recommended by innerFrench
 
+  List<Episode> get _allEpisodes => _episodesBySource[_selectedSource] ?? const [];
+  bool get _loading => _loadingBySource[_selectedSource] ?? true;
+  bool get _fromCache => _fromCacheBySource[_selectedSource] ?? false;
+  String? get _error => _errorBySource[_selectedSource];
+
   @override
   void initState() {
     super.initState();
-    _loadFeed();
+    _selectedSource = widget.progressService.selectedPodcast;
+    _loadFeed(source: _selectedSource);
   }
 
   @override
@@ -57,27 +64,46 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  Future<void> _loadFeed({bool silent = false}) async {
+  Future<void> _selectSource(PodcastSource source) async {
+    if (_selectedSource == source) return;
+    setState(() {
+      _selectedSource = source;
+      _query = '';
+      _searchController.clear();
+    });
+    await widget.progressService.setSelectedPodcast(source);
+    if (!_episodesBySource.containsKey(source) &&
+        (_loadingBySource[source] != true)) {
+      await _loadFeed(source: source);
+    }
+  }
+
+  Future<void> _loadFeed({
+    PodcastSource? source,
+    bool silent = false,
+  }) async {
+    final target = source ?? _selectedSource;
     if (!silent) {
       setState(() {
-        _loading = true;
-        _error = null;
+        _loadingBySource[target] = true;
+        _errorBySource[target] = null;
       });
     }
     try {
-      final result = await widget.feedService.loadEpisodes();
+      final result = await widget.feedService.loadEpisodes(source: target);
       if (mounted) {
         setState(() {
-          _allEpisodes = result.episodes;
-          _fromCache = result.fromCache;
-          _loading = false;
+          _episodesBySource[target] = result.episodes;
+          _fromCacheBySource[target] = result.fromCache;
+          _loadingBySource[target] = false;
+          _errorBySource[target] = null;
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString();
-          _loading = false;
+          _errorBySource[target] = e.toString();
+          _loadingBySource[target] = false;
         });
       }
     }
@@ -111,7 +137,8 @@ class _HomePageState extends State<HomePage> {
 
   Episode? _heroPlayTarget() {
     if (_allEpisodes.isEmpty) return null;
-    final lastId = widget.progressService.lastPlayedEpisodeId;
+    final lastId =
+        widget.progressService.lastPlayedEpisodeIdFor(_selectedSource);
     if (lastId != null) {
       final found = _allEpisodes.where((e) => e.id == lastId).firstOrNull;
       if (found != null) return found;
@@ -176,13 +203,19 @@ class _HomePageState extends State<HomePage> {
         builder: (context, _) {
           final visible = _filteredEpisodes();
           final heroTarget = _heroPlayTarget();
-          final downloadedCount = widget.downloadService.downloadedCount;
+          final downloadedCount = _allEpisodes
+              .where((ep) => widget.downloadService.isDownloaded(ep.id))
+              .length;
+          final heroArtworkUrl = _allEpisodes.isNotEmpty
+              ? _allEpisodes.first.artworkUrl
+              : _selectedSource.defaultArtworkUrl;
 
           return Stack(
             children: [
               RefreshIndicator(
                 color: InnerFrenchColors.mint,
-                onRefresh: () => _loadFeed(silent: true),
+                onRefresh: () =>
+                    _loadFeed(source: _selectedSource, silent: true),
                 child: CustomScrollView(
                   slivers: [
                     // Spotify-style Collapsing Gradient Hero Header
@@ -193,9 +226,9 @@ class _HomePageState extends State<HomePage> {
                       backgroundColor: isDark
                           ? InnerFrenchColors.cobaltDeep
                           : InnerFrenchColors.cobalt,
-                      title: const Text(
-                        'innerFrench',
-                        style: TextStyle(
+                      title: Text(
+                        _selectedSource.name,
+                        style: const TextStyle(
                           color: InnerFrenchColors.cream,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.3,
@@ -268,7 +301,7 @@ class _HomePageState extends State<HomePage> {
                                     child: ClipRRect(
                                       borderRadius: BorderRadius.circular(16),
                                       child: Image.network(
-                                        kDefaultChannelArtwork,
+                                        heroArtworkUrl,
                                         fit: BoxFit.cover,
                                         errorBuilder: (_, _, _) => Container(
                                           color: InnerFrenchColors.cream,
@@ -312,9 +345,9 @@ class _HomePageState extends State<HomePage> {
                                           ),
                                         ),
                                         const SizedBox(height: 6),
-                                        const Text(
-                                          'French that speaks to you.',
-                                          style: TextStyle(
+                                        Text(
+                                          _selectedSource.subtitle,
+                                          style: const TextStyle(
                                             color: InnerFrenchColors.cream,
                                             fontSize: 15,
                                             fontWeight: FontWeight.w700,
@@ -357,7 +390,8 @@ class _HomePageState extends State<HomePage> {
                                             ),
                                             label: Text(
                                               widget.progressService
-                                                          .lastPlayedEpisodeId !=
+                                                          .lastPlayedEpisodeIdFor(
+                                                              _selectedSource) !=
                                                       null
                                                   ? 'Resume ${heroTarget.badgeLabel}'
                                                   : 'Start ${heroTarget.badgeLabel}',
@@ -413,17 +447,23 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
 
-                    // Search + Filter Chips + Sort
+                    // Podcast Switcher + Search + Filter Chips + Sort
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                         child: Column(
                           children: [
+                            _PodcastSwitcher(
+                              selected: _selectedSource,
+                              onSelected: _selectSource,
+                            ),
+                            const SizedBox(height: 12),
                             TextField(
                               controller: _searchController,
                               onChanged: (v) => setState(() => _query = v),
                               decoration: InputDecoration(
-                                hintText: 'Search 200+ innerFrench episodes...',
+                                hintText:
+                                    'Search ${_selectedSource.name} episodes...',
                                 prefixIcon: const Icon(Icons.search_rounded),
                                 suffixIcon: _query.isNotEmpty
                                     ? IconButton(
@@ -527,7 +567,7 @@ class _HomePageState extends State<HomePage> {
                                 const Icon(Icons.wifi_off_rounded, size: 48),
                                 const SizedBox(height: 12),
                                 Text(
-                                  'Could not load innerFrench feed',
+                                  'Could not load ${_selectedSource.name} feed',
                                   style: TextStyle(
                                     color: cs.onSurface,
                                     fontWeight: FontWeight.w700,
@@ -545,7 +585,8 @@ class _HomePageState extends State<HomePage> {
                                 ),
                                 const SizedBox(height: 16),
                                 FilledButton(
-                                  onPressed: _loadFeed,
+                                  onPressed: () =>
+                                      _loadFeed(source: _selectedSource),
                                   child: const Text('Retry'),
                                 ),
                               ],
@@ -690,6 +731,76 @@ class _HomePageState extends State<HomePage> {
         );
       }
     }
+  }
+}
+
+class _PodcastSwitcher extends StatelessWidget {
+  final PodcastSource selected;
+  final ValueChanged<PodcastSource> onSelected;
+
+  const _PodcastSwitcher({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: PodcastSource.values.map((source) {
+          final isSelected = source == selected;
+          return Expanded(
+            child: GestureDetector(
+              onTap: () => onSelected(source),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+                decoration: BoxDecoration(
+                  color:
+                      isSelected ? InnerFrenchColors.cobalt : Colors.transparent,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.podcasts_rounded,
+                      size: 16,
+                      color: isSelected
+                          ? InnerFrenchColors.mint
+                          : cs.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        source.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isSelected
+                              ? InnerFrenchColors.cream
+                              : cs.onSurface,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
   }
 }
 

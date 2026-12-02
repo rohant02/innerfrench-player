@@ -1353,7 +1353,7 @@ class _PasteTranscriptSheetState extends State<PasteTranscriptSheet> {
 
   Future<void> _openOfficialTranscript() async {
     final rawUrl =
-        widget.episode.transcriptPageUrl ?? 'https://innerfrench.com/podcast/';
+        widget.episode.transcriptPageUrl ?? widget.episode.source.websiteUrl;
     final uri = Uri.tryParse(rawUrl);
     if (uri != null) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -1422,14 +1422,16 @@ class _PasteTranscriptSheetState extends State<PasteTranscriptSheet> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Copy the transcript from your free innerFrench account and paste it below. Sentences and words will sync automatically to ${widget.episode.badgeLabel}.',
+            'Copy the transcript from ${widget.episode.source.name} and paste it below. Sentences and words will sync automatically to ${widget.episode.badgeLabel}.',
             style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: _openOfficialTranscript,
             icon: const Icon(Icons.open_in_new_rounded, size: 16),
-            label: const Text('Open Episode Transcript on innerfrench.com'),
+            label: Text(
+              'Open Episode Transcript on ${widget.episode.source.websiteDomain}',
+            ),
           ),
           const SizedBox(height: 12),
           TextField(

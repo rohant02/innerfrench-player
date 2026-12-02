@@ -52,6 +52,62 @@ void main() {
     );
   });
 
+  test('parseEpisodesXml parses Liminal French Acast feed with namespaced IDs', () {
+    const acastFeed = '''
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+  <channel>
+    <title>French with Félix</title>
+    <itunes:image href="https://assets.pippa.io/shows/6596d8903a2c300016c9c8f5/cover.jpeg"/>
+    <item>
+      <title>The thing that will take you from A1 to C2 - French comprehensible input #102</title>
+      <pubDate>Wed, 02 Dec 2026 07:24:14 GMT</pubDate>
+      <itunes:duration>22:32</itunes:duration>
+      <enclosure url="https://sphinx.acast.com/p/open/s/6596d8903a2c300016c9c8f5/e/6b0fc79f054da0919076b859/media.mp3" length="21636075" type="audio/mpeg"/>
+      <guid isPermaLink="false">6b0fc79f054da0919076b859</guid>
+      <description><![CDATA[<p>Welcome in this new Intermediate French podcast</p><hr><p>Hébergé par Acast. Visitez acast.com/privacy pour plus d'informations.</p>]]></description>
+    </item>
+    <item>
+      <title>L'apéro, the French way</title>
+      <pubDate>Thu, 04 Jan 2024 16:13:17 GMT</pubDate>
+      <itunes:duration>15:10</itunes:duration>
+      <enclosure url="https://sphinx.acast.com/p/open/s/6596d8903a2c300016c9c8f5/e/6596d91ccea03e00162885f8/media.mp3" length="14000000" type="audio/mpeg"/>
+      <guid isPermaLink="false">6596d91ccea03e00162885f8</guid>
+      <description><![CDATA[<p>First episode!</p>]]></description>
+    </item>
+  </channel>
+</rss>
+''';
+
+    final episodes = parseEpisodesXml(
+      acastFeed,
+      source: PodcastSource.liminalFrench,
+    );
+
+    expect(episodes, hasLength(2));
+
+    expect(episodes.first.source, PodcastSource.liminalFrench);
+    expect(episodes.first.id, 'lf_6596d91ccea03e00162885f8');
+    expect(episodes.first.number, 1);
+    expect(episodes.first.badgeLabel, 'E01');
+    expect(episodes.first.cleanTitle, "L'apéro, the French way");
+    expect(episodes.first.duration, const Duration(minutes: 15, seconds: 10));
+    expect(
+      episodes.first.transcriptPageUrl,
+      'https://liminalfrench.com/podcast/',
+    );
+
+    expect(episodes.last.id, 'lf_6b0fc79f054da0919076b859');
+    expect(episodes.last.number, 102);
+    expect(episodes.last.badgeLabel, 'E102');
+    expect(
+      episodes.last.cleanTitle,
+      'The thing that will take you from A1 to C2',
+    );
+    expect(episodes.last.description, 'Welcome in this new Intermediate French podcast');
+    expect(episodes.last.description, isNot(contains('Hébergé par Acast')));
+  });
+
   test('EpisodeTranscript parses SRT and finds active segment & word', () {
     const srt = '''
 1

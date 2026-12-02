@@ -1,10 +1,14 @@
 import 'package:xml/xml.dart';
 
-const String kDefaultChannelArtwork =
-    'https://pbcdn1.podbean.com/imglogo/image-logo/1733647/220119_podcast_Cover_copie_aieuzu.jpg';
+import 'podcast_source.dart';
+
+export 'podcast_source.dart';
+
+const String kDefaultChannelArtwork = kInnerFrenchArtwork;
 
 class Episode {
   final String id;
+  final PodcastSource source;
   final int number;
   final String title;
   final String cleanTitle;
@@ -18,6 +22,7 @@ class Episode {
 
   const Episode({
     required this.id,
+    this.source = PodcastSource.innerFrench,
     required this.number,
     required this.title,
     required this.cleanTitle,
@@ -49,13 +54,17 @@ class Episode {
   }
 }
 
-/// Parses the innerFrench Podbean RSS feed and orders episodes chronologically (E01 first).
-List<Episode> parseEpisodesXml(String xmlContent) {
+/// Parses a podcast RSS feed and orders episodes chronologically (oldest first).
+List<Episode> parseEpisodesXml(
+  String xmlContent, {
+  PodcastSource source = PodcastSource.innerFrench,
+}) {
   final document = XmlDocument.parse(xmlContent);
   final channel = document.findAllElements('channel').firstOrNull;
 
   final channelArt = _findElementByLocalName(channel, 'image')
-          ?.getAttribute('href') ??
+          ?.getAttribute('href')
+          ?.trim() ??
       channel
           ?.findElements('image')
           .firstOrNull
@@ -63,7 +72,7 @@ List<Episode> parseEpisodesXml(String xmlContent) {
           .firstOrNull
           ?.innerText
           .trim() ??
-      kDefaultChannelArtwork;
+      source.defaultArtworkUrl;
 
   final rawItems = document.findAllElements('item').toList();
   // Reverse so oldest (E01) comes first
@@ -78,19 +87,40 @@ List<Episode> parseEpisodesXml(String xmlContent) {
 
     final rawTitle =
         item.findElements('title').firstOrNull?.innerText.trim() ?? 'Untitled';
-    final numberMatch = RegExp(r'^E(\d+)\b[\s:\-–]*', caseSensitive: false)
-        .firstMatch(rawTitle);
-    final epNumber = numberMatch != null
-        ? int.tryParse(numberMatch.group(1)!) ?? (i + 1)
-        : (i + 1);
-    final cleanTitle = numberMatch != null
-        ? rawTitle.substring(numberMatch.end).trim()
-        : rawTitle;
-
     final guid = item.findElements('guid').firstOrNull?.innerText.trim() ?? '';
-    final stableId = numberMatch != null
-        ? 'e${epNumber.toString().padLeft(2, '0')}'
-        : 'ep_${(guid.isNotEmpty ? guid.hashCode : audioUrl.hashCode).abs()}';
+
+    final int epNumber;
+    final String cleanTitle;
+    final String stableId;
+
+    if (source == PodcastSource.liminalFrench) {
+      final hashMatch = RegExp(
+        r'(?:\s*[-–—]\s*(?:slow\s+)?french\s+comprehensible\s+input)?\s*#(\d+)\s*$',
+        caseSensitive: false,
+      ).firstMatch(rawTitle);
+      epNumber = hashMatch != null
+          ? int.tryParse(hashMatch.group(1)!) ?? (i + 1)
+          : (i + 1);
+      cleanTitle = hashMatch != null
+          ? rawTitle.substring(0, hashMatch.start).trim()
+          : rawTitle;
+      final cleanGuid = guid.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
+      stableId = cleanGuid.isNotEmpty
+          ? 'lf_$cleanGuid'
+          : 'lf_ep_${audioUrl.hashCode.abs()}';
+    } else {
+      final numberMatch = RegExp(r'^E(\d+)\b[\s:\-–]*', caseSensitive: false)
+          .firstMatch(rawTitle);
+      epNumber = numberMatch != null
+          ? int.tryParse(numberMatch.group(1)!) ?? (i + 1)
+          : (i + 1);
+      cleanTitle = numberMatch != null
+          ? rawTitle.substring(numberMatch.end).trim()
+          : rawTitle;
+      stableId = numberMatch != null
+          ? 'e${epNumber.toString().padLeft(2, '0')}'
+          : 'ep_${(guid.isNotEmpty ? guid.hashCode : audioUrl.hashCode).abs()}';
+    }
 
     final rawDesc =
         item.findElements('description').firstOrNull?.innerText ?? '';
@@ -100,7 +130,7 @@ List<Episode> parseEpisodesXml(String xmlContent) {
       itunesSummary.isNotEmpty ? itunesSummary : rawDesc,
     );
 
-    final transcriptUrl = _extractTranscriptUrl(rawDesc);
+    final transcriptUrl = _extractTranscriptUrl(rawDesc, source: source);
 
     final itemArt = _findElementByLocalName(item, 'image')
         ?.getAttribute('href')
@@ -122,6 +152,7 @@ List<Episode> parseEpisodesXml(String xmlContent) {
     episodes.add(
       Episode(
         id: stableId,
+        source: source,
         number: epNumber,
         title: rawTitle,
         cleanTitle: cleanTitle.isNotEmpty ? cleanTitle : rawTitle,
@@ -167,15 +198,24 @@ String _cleanDescription(String raw) {
     RegExp(r'You can find the transcript.*', caseSensitive: false),
     '',
   );
+  // Remove Acast hosting footer boilerplate
+  text = text.replaceAll(
+    RegExp(r'Hébergé par Acast\..*', caseSensitive: false),
+    '',
+  );
   return text.replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
-String? _extractTranscriptUrl(String html) {
+String? _extractTranscriptUrl(
+  String html, {
+  PodcastSource source = PodcastSource.innerFrench,
+}) {
+  final escapedDomain = RegExp.escape(source.websiteDomain);
   final match = RegExp(
-    r'''href=['"](https?://[^'"]*innerfrench\.com[^'"]*)['"]''',
+    '''href=['"](https?://[^'"]*$escapedDomain[^'"]*)['"]''',
     caseSensitive: false,
   ).firstMatch(html);
-  if (match == null) return 'https://innerfrench.com/podcast/';
+  if (match == null) return source.websiteUrl;
   var url = match.group(1)!.replaceAll('&amp;', '&');
   // Fix occasional duplicate host in feed (e.g. https://innerfrench.com/https://innerfrench.com/...)
   final secondHttp = url.indexOf('https://', 8);
