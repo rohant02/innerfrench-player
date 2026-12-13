@@ -53,12 +53,8 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > android/app/release-keystore.jks
-            cat <<EOF > android/key.properties
-          storePassword=$KEYSTORE_PASSWORD
-          keyPassword=$KEY_PASSWORD
-          keyAlias=$KEY_ALIAS
-          storeFile=release-keystore.jks
-          EOF
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release-keystore.jks\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
             echo "Release keystore configured."
           else
             echo "No ANDROID_KEYSTORE_BASE64 secret found; falling back to debug signing."
@@ -66,8 +62,16 @@ jobs:
 
       - name: Resolve version and build release APK
         id: version
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          RAW_TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
+            RAW_TAG="$INPUT_TAG"
+          else
+            RAW_TAG="$REF_NAME"
+          fi
           BUILD_NAME="${RAW_TAG#v}"
           BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 10))
           echo "tag=$RAW_TAG" >> "$GITHUB_OUTPUT"
