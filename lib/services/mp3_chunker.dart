@@ -1,9 +1,11 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-/// Default safe per-chunk byte ceiling (~18 MB), comfortably under Groq's and
-/// OpenAI's 25 MB Whisper upload limit (including multipart form overhead).
-const int kDefaultMaxWhisperChunkBytes = 18 * 1024 * 1024;
+/// Default safe per-chunk byte ceiling (~5 MB ≈ 5 minutes at 128 kbps).
+/// Keeping chunks around 5 minutes strips stale ID3/TLEN headers (e.g. from
+/// dynamically stitched podcast ads) and re-anchors Whisper timestamps on exact
+/// MPEG frame boundaries every few minutes to prevent long-audio drift.
+const int kDefaultMaxWhisperChunkBytes = 5 * 1024 * 1024;
 
 class Mp3ChunkException implements Exception {
   final String message;

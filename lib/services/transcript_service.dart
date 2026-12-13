@@ -327,6 +327,13 @@ class TranscriptService extends ChangeNotifier {
     await saveTranscript(updated);
   }
 
+  Future<void> setOffset(String episodeId, int offsetMs) async {
+    final current = await loadTranscript(episodeId);
+    if (current == null) return;
+    final updated = current.copyWith(offsetMs: offsetMs);
+    await saveTranscript(updated);
+  }
+
   /// Imports a .json (Whisper), .srt, or .vtt transcript file from device storage.
   Future<EpisodeTranscript?> importFromFile(String episodeId) async {
     final files = await FilePicker.pickFiles(

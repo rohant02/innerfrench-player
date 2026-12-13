@@ -1047,6 +1047,14 @@ class _FullTranscriptSheetState extends State<FullTranscriptSheet> {
                             onTap: () => widget.transcriptService
                                 .nudgeOffset(widget.episode.id, 5000),
                           ),
+                          if (transcript.offsetMs != 0) ...[
+                            const SizedBox(width: 6),
+                            _OffsetChip(
+                              label: 'Reset',
+                              onTap: () => widget.transcriptService
+                                  .setOffset(widget.episode.id, 0),
+                            ),
+                          ],
                         ],
                       ),
                     ],
@@ -1163,6 +1171,31 @@ class _FullTranscriptSheetState extends State<FullTranscriptSheet> {
                                                   transcript.segments[i],
                                                 ),
                                               );
+                                            },
+                                            onLongPress: () async {
+                                              final seg =
+                                                  transcript.segments[i];
+                                              final newOffsetMs =
+                                                  pos.inMilliseconds -
+                                                      seg.startMs;
+                                              await widget.transcriptService
+                                                  .setOffset(
+                                                widget.episode.id,
+                                                newOffsetMs,
+                                              );
+                                              if (context.mounted) {
+                                                setState(() {
+                                                  _autoScrollEnabled = true;
+                                                });
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      'Synced to this line (offset: ${(newOffsetMs / 1000).toStringAsFixed(1)}s)',
+                                                    ),
+                                                  ),
+                                                );
+                                              }
                                             },
                                             child: AnimatedContainer(
                                               duration: const Duration(
