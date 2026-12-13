@@ -147,6 +147,18 @@ class WhisperConnectionResult {
   });
 }
 
+class _BackgroundTranscribeTask {
+  final Episode episode;
+  final DownloadService downloads;
+  final ProgressService progress;
+
+  const _BackgroundTranscribeTask({
+    required this.episode,
+    required this.downloads,
+    required this.progress,
+  });
+}
+
 class TranscriptService extends ChangeNotifier {
   final Dio _dio = Dio(
     BaseOptions(
@@ -161,6 +173,11 @@ class TranscriptService extends ChangeNotifier {
   final Map<String, TranscriptionJobState> _jobs = {};
   final Map<String, CancelToken> _cancelTokens = {};
   final Set<String> _cancelledEpisodes = {};
+
+  final List<_BackgroundTranscribeTask> _bgQueue = [];
+  final Set<String> _bgQueuedIds = {};
+  bool _bgWorkerRunning = false;
+  String? _bgActiveEpisodeId;
 
   late Directory _transcriptsDir;
   bool _initialized = false;
@@ -196,6 +213,14 @@ class TranscriptService extends ChangeNotifier {
 
   bool isTranscribing(String episodeId) => _jobs[episodeId]?.isActive ?? false;
 
+  bool isQueuedForBackgroundTranscription(String episodeId) =>
+      _bgQueuedIds.contains(episodeId) || _bgActiveEpisodeId == episodeId;
+
+  int get backgroundQueueCount =>
+      _bgQueue.length + (_bgActiveEpisodeId != null ? 1 : 0);
+
+  String? get activeBackgroundEpisodeId => _bgActiveEpisodeId;
+
   TranscriptionJobState? jobStateOf(String episodeId) => _jobs[episodeId];
 
   EpisodeTranscript? getLoadedTranscript(String episodeId) => _cache[episodeId];
@@ -209,6 +234,8 @@ class TranscriptService extends ChangeNotifier {
   }
 
   void cancelTranscription(String episodeId) {
+    _bgQueue.removeWhere((t) => t.episode.id == episodeId);
+    _bgQueuedIds.remove(episodeId);
     _cancelledEpisodes.add(episodeId);
     final token = _cancelTokens[episodeId];
     if (token != null && !token.isCancelled) {
@@ -673,6 +700,7 @@ class TranscriptService extends ChangeNotifier {
           model: model,
           chunk: chunk,
           episodeId: episode.id,
+          language: _preferredLanguageFor(episode.source),
           prompt: lastTailPrompt,
           cancelToken: cancelToken,
           onUploadProgress: (sent, total) {
@@ -827,12 +855,119 @@ class TranscriptService extends ChangeNotifier {
     }
   }
 
+  /// Enqueues a downloaded episode for sequential background Whisper transcription
+  /// when auto-transcribe is enabled and Whisper is configured.
+  bool enqueueBackgroundTranscription({
+    required Episode episode,
+    required DownloadService downloads,
+    required ProgressService progress,
+  }) {
+    if (!progress.autoTranscribeDownloads || !progress.isWhisperConfigured) {
+      return false;
+    }
+    if (!downloads.isDownloaded(episode.id)) return false;
+    if (hasTranscript(episode.id) ||
+        isTranscribing(episode.id) ||
+        isQueuedForBackgroundTranscription(episode.id)) {
+      return false;
+    }
+
+    _bgQueuedIds.add(episode.id);
+    _bgQueue.add(
+      _BackgroundTranscribeTask(
+        episode: episode,
+        downloads: downloads,
+        progress: progress,
+      ),
+    );
+    notifyListeners();
+    if (!_bgWorkerRunning) {
+      _runBackgroundWorker();
+    }
+    return true;
+  }
+
+  /// Scans [episodes] for downloaded items missing a local transcript and queues
+  /// them for sequential background transcription.
+  Future<int> syncDownloadedEpisodes({
+    required List<Episode> episodes,
+    required DownloadService downloads,
+    required ProgressService progress,
+  }) async {
+    await init();
+    if (!progress.autoTranscribeDownloads || !progress.isWhisperConfigured) {
+      return 0;
+    }
+    var queued = 0;
+    for (final ep in episodes) {
+      if (enqueueBackgroundTranscription(
+        episode: ep,
+        downloads: downloads,
+        progress: progress,
+      )) {
+        queued++;
+      }
+    }
+    return queued;
+  }
+
+  Future<void> _runBackgroundWorker() async {
+    if (_bgWorkerRunning) return;
+    _bgWorkerRunning = true;
+    try {
+      while (_bgQueue.isNotEmpty) {
+        final task = _bgQueue.removeAt(0);
+        _bgQueuedIds.remove(task.episode.id);
+
+        if (!task.progress.autoTranscribeDownloads ||
+            !task.progress.isWhisperConfigured ||
+            !task.downloads.isDownloaded(task.episode.id) ||
+            hasTranscript(task.episode.id)) {
+          notifyListeners();
+          continue;
+        }
+
+        _bgActiveEpisodeId = task.episode.id;
+        notifyListeners();
+        try {
+          await transcribeViaWhisperApi(
+            episode: task.episode,
+            downloads: task.downloads,
+            progress: task.progress,
+          );
+        } catch (e) {
+          debugPrint(
+            'TranscriptService: background transcription failed for ${task.episode.id}: $e',
+          );
+        } finally {
+          _bgActiveEpisodeId = null;
+          notifyListeners();
+        }
+      }
+    } finally {
+      _bgWorkerRunning = false;
+      _bgActiveEpisodeId = null;
+      notifyListeners();
+    }
+  }
+
+  static String? _preferredLanguageFor(PodcastSource source) {
+    // Monolingual French built-in shows benefit from explicit 'fr' hint;
+    // other/bilingual shows (e.g. Coffee Break French) use Whisper auto-detect.
+    if (source == PodcastSource.innerFrench ||
+        source == PodcastSource.liminalFrench) {
+      return 'fr';
+    }
+    return null;
+  }
+
   Future<String> _postWhisperChunk({
     required String endpoint,
     required String apiKey,
     required String model,
     required Mp3Chunk chunk,
     required String episodeId,
+    required String? language,
     required String prompt,
     required CancelToken cancelToken,
     required void Function(int sent, int total) onUploadProgress,
@@ -849,7 +984,9 @@ class TranscriptService extends ChangeNotifier {
         ),
       );
       form.fields.add(MapEntry('model', model));
-      form.fields.add(const MapEntry('language', 'fr'));
+      if (language != null && language.isNotEmpty) {
+        form.fields.add(MapEntry('language', language));
+      }
       form.fields.add(const MapEntry('response_format', 'verbose_json'));
       if (includeGranularities) {
         // Explicitly repeat exact field name expected by Groq & OpenAI Whisper APIs

@@ -8,6 +8,7 @@ import 'package:innerfrench_player/services/mp3_chunker.dart';
 import 'package:innerfrench_player/services/podcast_search_service.dart';
 import 'package:innerfrench_player/services/progress_service.dart';
 import 'package:innerfrench_player/services/transcript_service.dart';
+import 'package:innerfrench_player/services/update_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -447,5 +448,94 @@ Bienvenue sur innerFrench
     await reloaded.removeCustomPodcast(custom.id);
     expect(reloaded.customPodcasts, isEmpty);
     expect(reloaded.selectedPodcast, PodcastSource.innerFrench);
+  });
+
+  test('EpisodeTranscript.fromWhisperJson assigns top-level words without duplication and tightens bounds', () {
+    final rawJson = jsonEncode({
+      'segments': [
+        {'start': 0.0, 'end': 15.0, 'text': 'Bonjour tout le monde'},
+        {'start': 15.0, 'end': 22.0, 'text': 'Bienvenue ici'},
+      ],
+      'words': [
+        // 12 seconds of intro music before first word!
+        {'word': 'Bonjour', 'start': 12.0, 'end': 12.6},
+        {'word': 'tout', 'start': 12.6, 'end': 13.0},
+        {'word': 'le', 'start': 13.0, 'end': 13.2},
+        {'word': 'monde', 'start': 13.2, 'end': 14.95},
+        {'word': 'Bienvenue', 'start': 15.05, 'end': 16.0},
+        {'word': 'ici', 'start': 16.1, 'end': 17.0},
+      ],
+    });
+
+    final transcript = EpisodeTranscript.fromWhisperJson('ep_cbf_1', rawJson);
+
+    expect(transcript.hasWordTimestamps, isTrue);
+    expect(transcript.segments, hasLength(2));
+    // Segment 0 tightened to actual speech start (12000ms) instead of 0ms intro music
+    expect(transcript.segments[0].startMs, 12000);
+    expect(transcript.segments[0].endMs, 14950);
+    expect(transcript.segments[0].words.map((w) => w.word).toList(),
+        ['Bonjour', 'tout', 'le', 'monde']);
+    // Segment 1 receives only its own words (no boundary duplication of 'monde')
+    expect(transcript.segments[1].startMs, 15050);
+    expect(transcript.segments[1].endMs, 17000);
+    expect(transcript.segments[1].words.map((w) => w.word).toList(),
+        ['Bienvenue', 'ici']);
+  });
+
+  test('ProgressService persists autoTranscribeDownloads and detects Whisper config', () async {
+    SharedPreferences.setMockInitialValues({});
+    final service = ProgressService();
+    await service.init();
+
+    expect(service.autoTranscribeDownloads, isTrue);
+    expect(service.isWhisperConfigured, isFalse);
+
+    await service.saveWhisperConfig(
+      url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      apiKey: 'gsk_test_123',
+      model: 'whisper-large-v3-turbo',
+    );
+    expect(service.isWhisperConfigured, isTrue);
+
+    await service.setAutoTranscribeDownloads(false);
+    final reloaded = ProgressService();
+    await reloaded.init();
+    expect(reloaded.autoTranscribeDownloads, isFalse);
+  });
+
+  test('UpdateService compares semver tags and parses GitHub release APK assets', () {
+    expect(UpdateService.compareVersions('v1.2.0', '1.0.0+1'), greaterThan(0));
+    expect(UpdateService.compareVersions('1.0.0', 'v1.0.0'), 0);
+    expect(UpdateService.compareVersions('v1.0.9', '1.0.10'), lessThan(0));
+
+    final releaseJson = jsonEncode({
+      'tag_name': 'v1.2.0',
+      'name': 'innerFrench Player v1.2.0',
+      'body': 'Added Whisper auto-transcribe & in-app updater.',
+      'draft': false,
+      'prerelease': false,
+      'html_url': 'https://github.com/rohant02/innerfrench-player/releases/tag/v1.2.0',
+      'assets': [
+        {
+          'name': 'checksums.txt',
+          'size': 256,
+          'browser_download_url': 'https://example.com/checksums.txt',
+        },
+        {
+          'name': 'app-release.apk',
+          'size': 56000000,
+          'browser_download_url': 'https://example.com/app-release.apk',
+        },
+      ],
+    });
+
+    final info = UpdateService.parseLatestReleaseJson(releaseJson);
+    expect(info, isNotNull);
+    expect(info!.tagName, 'v1.2.0');
+    expect(info.version, '1.2.0');
+    expect(info.apkFileName, 'app-release.apk');
+    expect(info.apkDownloadUrl, 'https://example.com/app-release.apk');
+    expect(info.sizeLabel, '53.4 MB');
   });
 }

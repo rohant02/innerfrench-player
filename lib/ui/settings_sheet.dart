@@ -5,18 +5,21 @@ import 'package:material_ui/material_ui.dart';
 import '../services/download_service.dart';
 import '../services/progress_service.dart';
 import '../services/transcript_service.dart';
+import '../services/update_service.dart';
 import '../theme/innerfrench_theme.dart';
 
 class SettingsSheet extends StatefulWidget {
   final DownloadService downloadService;
   final ProgressService progressService;
   final TranscriptService transcriptService;
+  final UpdateService? updateService;
 
   const SettingsSheet({
     super.key,
     required this.downloadService,
     required this.progressService,
     required this.transcriptService,
+    this.updateService,
   });
 
   @override
@@ -194,7 +197,34 @@ class _SettingsSheetState extends State<SettingsSheet> {
               'Optional: connect Groq, OpenAI, or a local faster-whisper server for 1-tap word-level timestamps directly inside the app.',
               style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12.5),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                widget.progressService,
+                widget.transcriptService,
+              ]),
+              builder: (context, _) {
+                final enabled = widget.progressService.autoTranscribeDownloads;
+                final queueCount = widget.transcriptService.backgroundQueueCount;
+                return SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Auto-transcribe downloaded episodes',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  subtitle: Text(
+                    queueCount > 0
+                        ? 'Running in background ($queueCount queued)...'
+                        : 'Automatically generate Whisper timestamps when you download an episode',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  value: enabled,
+                  onChanged: (val) =>
+                      widget.progressService.setAutoTranscribeDownloads(val),
+                );
+              },
+            ),
+            const SizedBox(height: 6),
             Wrap(
               spacing: 8,
               children: [
@@ -393,9 +423,168 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 ),
               ),
             ],
+            if (widget.updateService != null) ...[
+              const Divider(height: 28),
+              _AppUpdatesSection(updateService: widget.updateService!),
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AppUpdatesSection extends StatelessWidget {
+  final UpdateService updateService;
+
+  const _AppUpdatesSection({required this.updateService});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: updateService,
+      builder: (context, _) {
+        final status = updateService.status;
+        final release = updateService.availableRelease;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'App Updates',
+                        style: TextStyle(
+                          color: cs.onSurface,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Installed: v${updateService.currentVersion} (build ${updateService.currentBuildNumber})',
+                        style: TextStyle(
+                          color: cs.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: status == UpdateStatus.checking ||
+                          status == UpdateStatus.downloading
+                      ? null
+                      : () => updateService.checkForUpdate(),
+                  icon: status == UpdateStatus.checking
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.system_update_rounded, size: 17),
+                  label: Text(
+                    status == UpdateStatus.checking ? 'Checking...' : 'Check',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            if (updateService.statusMessage != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                updateService.statusMessage!,
+                style: TextStyle(
+                  color: status == UpdateStatus.error
+                      ? cs.error
+                      : InnerFrenchColors.mint,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            if (release != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: InnerFrenchColors.mint.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${release.title} (${release.sizeLabel})',
+                      style: TextStyle(
+                        color: cs.onSurface,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    if (release.releaseNotes.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        release.releaseNotes,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: cs.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    if (status == UpdateStatus.downloading) ...[
+                      LinearProgressIndicator(
+                        value: updateService.downloadProgress > 0
+                            ? updateService.downloadProgress
+                            : null,
+                        color: InnerFrenchColors.mint,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${(updateService.downloadProgress * 100).round()}% downloaded',
+                        style: TextStyle(
+                          color: cs.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ] else
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: updateService.downloadAndInstall,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: InnerFrenchColors.mint,
+                            foregroundColor: InnerFrenchColors.midnight,
+                          ),
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: Text(
+                            status == UpdateStatus.needsPermission ||
+                                    status == UpdateStatus.readyToInstall
+                                ? 'Install Update'
+                                : 'Download & Install v${release.version}',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }

@@ -43,12 +43,14 @@ class TranscriptSegment {
   final int endMs;
   final String text;
   final List<TranscriptWord> words;
+  final bool hasWordTimestamps;
 
   const TranscriptSegment({
     required this.startMs,
     required this.endMs,
     required this.text,
     required this.words,
+    this.hasWordTimestamps = false,
   });
 
   TranscriptSegment shiftedBy(int deltaMs) => TranscriptSegment(
@@ -56,40 +58,67 @@ class TranscriptSegment {
         endMs: endMs + deltaMs,
         text: text,
         words: words.map((w) => w.shiftedBy(deltaMs)).toList(),
+        hasWordTimestamps: hasWordTimestamps,
       );
 
   Map<String, dynamic> toJson() => {
         'startMs': startMs,
         'endMs': endMs,
         'text': text,
+        'hasWordTimestamps': hasWordTimestamps,
         'words': words.map((w) => w.toJson()).toList(),
       };
 
   factory TranscriptSegment.fromJson(Map<String, dynamic> json) {
-    final startMs = json['startMs'] is num
+    final rawStartMs = json['startMs'] is num
         ? (json['startMs'] as num).round()
         : ((json['start'] as num? ?? 0) * 1000).round();
-    final endMs = json['endMs'] is num
+    final rawEndMs = json['endMs'] is num
         ? (json['endMs'] as num).round()
         : ((json['end'] as num? ?? 0) * 1000).round();
     final text = (json['text'] ?? '').toString().trim();
 
     List<TranscriptWord> words;
+    final bool hasTrueWords;
     if (json['words'] is List && (json['words'] as List).isNotEmpty) {
       words = (json['words'] as List)
           .whereType<Map<String, dynamic>>()
           .map(TranscriptWord.fromJson)
           .where((w) => w.word.isNotEmpty)
           .toList();
+      hasTrueWords = json['hasWordTimestamps'] is bool
+          ? json['hasWordTimestamps'] as bool
+          : words.isNotEmpty;
     } else {
-      words = synthesizeWords(text, startMs, endMs > startMs ? endMs : startMs + 500);
+      words = const [];
+      hasTrueWords = false;
     }
+
+    if (words.isEmpty) {
+      final fallbackEnd = rawEndMs > rawStartMs ? rawEndMs : rawStartMs + 500;
+      words = synthesizeWords(text, rawStartMs, fallbackEnd);
+      return TranscriptSegment(
+        startMs: rawStartMs,
+        endMs: fallbackEnd,
+        text: text,
+        words: words,
+        hasWordTimestamps: false,
+      );
+    }
+
+    // Tighten segment bounds to actual spoken words when true word timestamps exist.
+    final startMs = hasTrueWords ? words.first.startMs : rawStartMs;
+    final minEnd = rawEndMs > startMs ? rawEndMs : startMs + 500;
+    final endMs = hasTrueWords
+        ? (words.last.endMs > startMs ? words.last.endMs : minEnd)
+        : minEnd;
 
     return TranscriptSegment(
       startMs: startMs,
-      endMs: endMs > startMs ? endMs : startMs + 500,
+      endMs: endMs,
       text: text,
       words: words,
+      hasWordTimestamps: hasTrueWords,
     );
   }
 
@@ -128,6 +157,8 @@ class EpisodeTranscript {
   });
 
   bool get isEmpty => segments.isEmpty;
+
+  bool get hasWordTimestamps => segments.any((s) => s.hasWordTimestamps);
 
   EpisodeTranscript copyWith({
     int? offsetMs,
@@ -252,19 +283,50 @@ class EpisodeTranscript {
     if (segments.isEmpty && topLevelWords.isNotEmpty) {
       segments = _groupWordsIntoSegments(topLevelWords);
     } else if (segments.isNotEmpty && topLevelWords.isNotEmpty) {
-      // Attach exact top-level word timestamps into matching segments
-      segments = segments.map((seg) {
-        final matching = topLevelWords
-            .where((w) => w.startMs >= seg.startMs - 150 && w.startMs <= seg.endMs + 150)
-            .toList();
-        if (matching.isEmpty) return seg;
-        return TranscriptSegment(
-          startMs: seg.startMs,
-          endMs: seg.endMs,
-          text: seg.text,
-          words: matching,
-        );
-      }).toList();
+      // Assign each top-level word to at most one segment (avoiding boundary duplicates)
+      // and tighten each segment's bounds to its actual spoken words.
+      final buckets = List<List<TranscriptWord>>.generate(
+        segments.length,
+        (_) => <TranscriptWord>[],
+      );
+      var segIdx = 0;
+      for (final w in topLevelWords) {
+        final wMid = (w.startMs + w.endMs) ~/ 2;
+        while (segIdx < segments.length - 1 &&
+            wMid > segments[segIdx].endMs + 120) {
+          segIdx++;
+        }
+        // Check if the next segment is a strictly closer match around a boundary
+        if (segIdx < segments.length - 1) {
+          final curr = segments[segIdx];
+          final next = segments[segIdx + 1];
+          if (wMid >= next.startMs &&
+              (wMid - curr.endMs).abs() >= (next.startMs - wMid).abs()) {
+            segIdx++;
+          }
+        }
+        final target = segments[segIdx];
+        if (w.startMs >= target.startMs - 250 &&
+            w.startMs <= target.endMs + 250) {
+          buckets[segIdx].add(w);
+        }
+      }
+
+      segments = [
+        for (var i = 0; i < segments.length; i++)
+          if (buckets[i].isNotEmpty)
+            TranscriptSegment(
+              startMs: buckets[i].first.startMs,
+              endMs: buckets[i].last.endMs > buckets[i].first.startMs
+                  ? buckets[i].last.endMs
+                  : segments[i].endMs,
+              text: segments[i].text,
+              words: buckets[i],
+              hasWordTimestamps: true,
+            )
+          else
+            segments[i],
+      ];
     }
 
     return EpisodeTranscript(
@@ -504,6 +566,7 @@ class EpisodeTranscript {
             endMs: current.last.endMs,
             text: current.map((e) => e.word).join(' '),
             words: List<TranscriptWord>.from(current),
+            hasWordTimestamps: true,
           ),
         );
         current = <TranscriptWord>[];
@@ -516,6 +579,7 @@ class EpisodeTranscript {
           endMs: current.last.endMs,
           text: current.map((e) => e.word).join(' '),
           words: current,
+          hasWordTimestamps: true,
         ),
       );
     }

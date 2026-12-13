@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +10,7 @@ import '../services/feed_service.dart';
 import '../services/podcast_search_service.dart';
 import '../services/progress_service.dart';
 import '../services/transcript_service.dart';
+import '../services/update_service.dart';
 import '../theme/innerfrench_theme.dart';
 import 'now_playing_sheet.dart';
 import 'podcast_search_sheet.dart';
@@ -22,6 +25,7 @@ class HomePage extends StatefulWidget {
   final ProgressService progressService;
   final TranscriptService transcriptService;
   final PodcastSearchService podcastSearchService;
+  final UpdateService? updateService;
 
   const HomePage({
     super.key,
@@ -31,6 +35,7 @@ class HomePage extends StatefulWidget {
     required this.progressService,
     required this.transcriptService,
     required this.podcastSearchService,
+    this.updateService,
   });
 
   @override
@@ -60,6 +65,10 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _selectedSource = widget.progressService.selectedPodcast;
     _loadFeed(source: _selectedSource);
+    final updater = widget.updateService;
+    if (updater != null) {
+      unawaited(updater.checkForUpdate(silent: true));
+    }
   }
 
   @override
@@ -102,6 +111,13 @@ class _HomePageState extends State<HomePage> {
           _loadingBySource[target] = false;
           _errorBySource[target] = null;
         });
+        unawaited(
+          widget.transcriptService.syncDownloadedEpisodes(
+            episodes: result.episodes,
+            downloads: widget.downloadService,
+            progress: widget.progressService,
+          ),
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -176,6 +192,7 @@ class _HomePageState extends State<HomePage> {
         downloadService: widget.downloadService,
         progressService: widget.progressService,
         transcriptService: widget.transcriptService,
+        updateService: widget.updateService,
       ),
     );
   }
@@ -219,6 +236,7 @@ class _HomePageState extends State<HomePage> {
           widget.downloadService,
           widget.progressService,
           widget.transcriptService,
+          if (widget.updateService != null) widget.updateService!,
         ]),
         builder: (context, _) {
           final allSources = widget.progressService.allPodcasts;
@@ -455,6 +473,52 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                     ),
+
+                    // App Update Available Banner
+                    if (widget.updateService?.hasUpdate ?? false)
+                      SliverToBoxAdapter(
+                        child: Container(
+                          margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: InnerFrenchColors.mint.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: InnerFrenchColors.mint.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.system_update_rounded,
+                                size: 18,
+                                color: InnerFrenchColors.mint,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Update v${widget.updateService!.availableRelease!.version} available',
+                                  style: TextStyle(
+                                    color: cs.onSurface,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _openSettings,
+                                child: const Text(
+                                  'Update',
+                                  style: TextStyle(fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
 
                     // Offline Notice Banner
                     if (_fromCache)
@@ -763,10 +827,20 @@ class _HomePageState extends State<HomePage> {
 
     try {
       await widget.downloadService.downloadEpisode(ep);
+      final queuedTranscript = widget.downloadService.isDownloaded(ep.id) &&
+          widget.transcriptService.enqueueBackgroundTranscription(
+            episode: ep,
+            downloads: widget.downloadService,
+            progress: widget.progressService,
+          );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('${ep.badgeLabel} downloaded for offline playback!'),
+            content: Text(
+              queuedTranscript
+                  ? '${ep.badgeLabel} downloaded — generating Whisper transcript in background...'
+                  : '${ep.badgeLabel} downloaded for offline playback!',
+            ),
           ),
         );
       }

@@ -33,6 +33,7 @@ class ProgressService extends ChangeNotifier {
   static const _kWhisperUrlKey = 'whisper_api_url';
   static const _kWhisperKeyKey = 'whisper_api_key';
   static const _kWhisperModelKey = 'whisper_api_model';
+  static const _kAutoTranscribeDownloadsKey = 'auto_transcribe_downloads';
 
   late SharedPreferences _prefs;
   bool _initialized = false;
@@ -224,6 +225,28 @@ class ProgressService extends ChangeNotifier {
   String get whisperModel => _initialized
       ? (_prefs.getString(_kWhisperModelKey) ?? 'whisper-large-v3-turbo')
       : 'whisper-large-v3-turbo';
+
+  bool get autoTranscribeDownloads => _initialized
+      ? (_prefs.getBool(_kAutoTranscribeDownloadsKey) ?? true)
+      : true;
+
+  bool get isWhisperConfigured {
+    final url = whisperApiUrl.trim();
+    if (url.isEmpty) return false;
+    if (whisperApiKey.trim().isNotEmpty) return true;
+    final host = (Uri.tryParse(url)?.host ?? '').toLowerCase();
+    return host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '10.0.2.2' ||
+        host.startsWith('192.168.') ||
+        host.startsWith('10.');
+  }
+
+  Future<void> setAutoTranscribeDownloads(bool enabled) async {
+    await init();
+    await _prefs.setBool(_kAutoTranscribeDownloadsKey, enabled);
+    notifyListeners();
+  }
 
   Future<void> saveWhisperConfig({
     required String url,
