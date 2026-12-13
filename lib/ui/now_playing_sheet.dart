@@ -3,9 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/episode.dart';
 import '../services/audio_handler.dart';
+import '../services/dictionary_service.dart';
 import '../services/download_service.dart';
 import '../services/progress_service.dart';
 import '../services/transcript_service.dart';
+import '../services/vocab_service.dart';
 import '../theme/innerfrench_theme.dart';
 import 'transcript_views.dart';
 
@@ -15,6 +17,8 @@ class NowPlayingSheet extends StatefulWidget {
   final DownloadService downloadService;
   final ProgressService progressService;
   final TranscriptService transcriptService;
+  final VocabService? vocabService;
+  final DictionaryService? dictionaryService;
   final VoidCallback onOpenSettings;
 
   const NowPlayingSheet({
@@ -23,6 +27,8 @@ class NowPlayingSheet extends StatefulWidget {
     required this.downloadService,
     required this.progressService,
     required this.transcriptService,
+    this.vocabService,
+    this.dictionaryService,
     required this.onOpenSettings,
   });
 
@@ -484,6 +490,8 @@ class _NowPlayingSheetState extends State<NowPlayingSheet> {
                           transcriptService: widget.transcriptService,
                           downloadService: widget.downloadService,
                           progressService: widget.progressService,
+                          vocabService: widget.vocabService,
+                          dictionaryService: widget.dictionaryService,
                           onOpenSettings: widget.onOpenSettings,
                         ),
 

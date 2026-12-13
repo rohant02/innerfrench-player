@@ -1,14 +1,21 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:innerfrench_player/main.dart';
+import 'package:innerfrench_player/models/book.dart';
+import 'package:innerfrench_player/models/vocab_item.dart';
+import 'package:innerfrench_player/services/dictionary_service.dart';
+import 'package:innerfrench_player/services/epub_parser.dart';
 import 'package:innerfrench_player/services/mp3_chunker.dart';
 import 'package:innerfrench_player/services/podcast_search_service.dart';
 import 'package:innerfrench_player/services/progress_service.dart';
 import 'package:innerfrench_player/services/transcript_service.dart';
 import 'package:innerfrench_player/services/update_service.dart';
+import 'package:innerfrench_player/services/vocab_service.dart';
+import 'package:innerfrench_player/ui/tappable_french_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -537,5 +544,129 @@ Bienvenue sur innerFrench
     expect(info.apkFileName, 'app-release.apk');
     expect(info.apkDownloadUrl, 'https://example.com/app-release.apk');
     expect(info.sizeLabel, '53.4 MB');
+  });
+
+  test('VocabService formats Anki TSV cards cleanly with context and source tags', () {
+    const item = VocabItem(
+      id: 'v1',
+      term: 'avoir le trac',
+      lemma: 'avoir',
+      translation: 'to have stage fright',
+      contextSentence: "J'ai toujours le trac avant de parler.",
+      sourceType: VocabSourceType.podcast,
+      sourceTitle: 'innerFrench E01',
+      sourceLocation: 'E01 • 04:12',
+      notes: 'Idiomatic expression',
+      createdAtMs: 1700000000000,
+    );
+
+    final tsv = VocabService.formatTsvContent([item]);
+    final cols = tsv.split('\t');
+    expect(cols, hasLength(3));
+    expect(cols[0], contains('<b>avoir le trac</b>'));
+    expect(cols[0], contains("<i>J'ai toujours le trac avant de parler.</i>"));
+    expect(cols[1], contains('to have stage fright'));
+    expect(cols[1], contains('Base: avoir'));
+    expect(cols[1], contains('innerFrench E01 • E01 • 04:12'));
+    expect(cols[2], 'nhook_francais podcast');
+  });
+
+  test('DictionaryService normalizes French elisions and TappableFrenchText extracts sentences', () {
+    expect(DictionaryService.normalizeFrenchToken("l'homme"), 'homme');
+    expect(DictionaryService.normalizeFrenchToken('«d’être»,'), 'être');
+    expect(DictionaryService.normalizeFrenchToken("j'eussions."), 'eussions');
+    expect(DictionaryService.normalizeFrenchToken("qu'il"), 'il');
+    expect(DictionaryService.normalizeFrenchToken("aujourd'hui!"), "aujourd'hui");
+
+    const para =
+        'Il faisait froid. Soudain, nous eussions voulu partir ! Puis le soleil revint.';
+    final idx = para.indexOf('eussions');
+    expect(
+      TappableFrenchText.extractSentenceAt(para, idx),
+      'Soudain, nous eussions voulu partir !',
+    );
+  });
+
+  test('EpubParser parses synthetic French EPUB metadata, TOC, and HTML entities', () {
+    const containerXml = '''
+<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>
+''';
+    const opfXml = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Le Petit Prince</dc:title>
+    <dc:creator>Antoine de Saint-Exupéry</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="ch1" href="chap1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx">
+    <itemref idref="ch1"/>
+  </spine>
+</package>
+''';
+    const ncxXml = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/">
+  <navMap>
+    <navPoint id="p1">
+      <navLabel><text>Chapitre I</text></navLabel>
+      <content src="chap1.xhtml"/>
+    </navPoint>
+  </navMap>
+</ncx>
+''';
+    const chap1Html = '''
+<html><body>
+  <h1>Chapitre Premier</h1>
+  <p>&laquo; On ne voit bien qu&rsquo;avec le c&oelig;ur. &raquo;</p>
+</body></html>
+''';
+
+    ArchiveFile utf8File(String name, String content) {
+      final data = utf8.encode(content);
+      return ArchiveFile(name, data.length, data);
+    }
+
+    final archive = Archive()
+      ..addFile(utf8File('META-INF/container.xml', containerXml))
+      ..addFile(utf8File('OEBPS/content.opf', opfXml))
+      ..addFile(utf8File('OEBPS/toc.ncx', ncxXml))
+      ..addFile(utf8File('OEBPS/chap1.xhtml', chap1Html));
+
+    final epubBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+    final parsed = EpubParser.parseBytes(epubBytes);
+
+    expect(parsed.title, 'Le Petit Prince');
+    expect(parsed.author, 'Antoine de Saint-Exupéry');
+    expect(parsed.chapters, hasLength(1));
+    expect(parsed.chapters.first.title, 'Chapitre I');
+    expect(parsed.chapters.first.blocks, hasLength(2));
+    expect(parsed.chapters.first.blocks[0].isHeading, isTrue);
+    expect(
+      parsed.chapters.first.blocks[1].text,
+      '« On ne voit bien qu’avec le cœur. »',
+    );
+
+    const book = BookItem(
+      id: 'b1',
+      title: 'Le Petit Prince',
+      author: 'Antoine de Saint-Exupéry',
+      format: BookFormat.epub,
+      filePath: '/books/b1.epub',
+      lastChapterIndex: 2,
+      totalPages: 10,
+      addedAtMs: 1700000000000,
+    );
+    expect(book.progressLabel, 'Ch. 3 / 10');
+    expect(book.progressFraction, closeTo(0.3, 0.001));
+    expect(BookItem.fromMap(book.toMap()).title, 'Le Petit Prince');
   });
 }

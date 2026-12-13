@@ -7,11 +7,17 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/episode.dart';
 import '../models/transcript.dart';
+import '../models/vocab_item.dart';
 import '../services/audio_handler.dart';
+import '../services/dictionary_service.dart';
 import '../services/download_service.dart';
 import '../services/progress_service.dart';
 import '../services/transcript_service.dart';
+import '../services/vocab_service.dart';
 import '../theme/innerfrench_theme.dart';
+import 'save_vocab_sheet.dart';
+import 'tappable_french_text.dart';
+import 'word_lookup_sheet.dart';
 
 /// Spotify-style Lyrics/Transcript preview card embedded in the Now Playing screen.
 class InlineTranscriptCard extends StatefulWidget {
@@ -20,6 +26,8 @@ class InlineTranscriptCard extends StatefulWidget {
   final TranscriptService transcriptService;
   final DownloadService downloadService;
   final ProgressService progressService;
+  final VocabService? vocabService;
+  final DictionaryService? dictionaryService;
   final VoidCallback onOpenSettings;
 
   const InlineTranscriptCard({
@@ -29,6 +37,8 @@ class InlineTranscriptCard extends StatefulWidget {
     required this.transcriptService,
     required this.downloadService,
     required this.progressService,
+    this.vocabService,
+    this.dictionaryService,
     required this.onOpenSettings,
   });
 
@@ -124,6 +134,8 @@ class _InlineTranscriptCardState extends State<InlineTranscriptCard> {
         transcriptService: widget.transcriptService,
         downloadService: widget.downloadService,
         progressService: widget.progressService,
+        vocabService: widget.vocabService,
+        dictionaryService: widget.dictionaryService,
         onOpenSettings: widget.onOpenSettings,
       ),
     );
@@ -818,6 +830,8 @@ class FullTranscriptSheet extends StatefulWidget {
   final TranscriptService transcriptService;
   final DownloadService downloadService;
   final ProgressService progressService;
+  final VocabService? vocabService;
+  final DictionaryService? dictionaryService;
   final VoidCallback onOpenSettings;
 
   const FullTranscriptSheet({
@@ -827,6 +841,8 @@ class FullTranscriptSheet extends StatefulWidget {
     required this.transcriptService,
     required this.downloadService,
     required this.progressService,
+    this.vocabService,
+    this.dictionaryService,
     required this.onOpenSettings,
   });
 
@@ -841,6 +857,7 @@ class _FullTranscriptSheetState extends State<FullTranscriptSheet> {
   int _lastScrolledIndex = -1;
   bool _autoScrollEnabled = true;
   bool _showTimingBar = false;
+  bool _lookupMode = false;
   double _fontSize = 21.0;
 
   @override
@@ -922,15 +939,38 @@ class _FullTranscriptSheetState extends State<FullTranscriptSheet> {
                             ),
                           ),
                           Text(
-                            '${widget.episode.badgeLabel} • Tap any line to seek',
+                            _lookupMode
+                                ? '${widget.episode.badgeLabel} • Dictionary mode: tap any word'
+                                : '${widget.episode.badgeLabel} • Tap line to seek • Long-press to sync',
                             style: TextStyle(
-                              color: InnerFrenchColors.cream.withValues(alpha: 0.7),
+                              color: _lookupMode
+                                  ? InnerFrenchColors.mint
+                                  : InnerFrenchColors.cream
+                                      .withValues(alpha: 0.7),
                               fontSize: 12,
+                              fontWeight: _lookupMode
+                                  ? FontWeight.w700
+                                  : FontWeight.normal,
                             ),
                           ),
                         ],
                       ),
                     ),
+                    if (widget.dictionaryService != null &&
+                        widget.vocabService != null)
+                      IconButton(
+                        tooltip: _lookupMode
+                            ? 'Exit word lookup mode'
+                            : 'Tap words for dictionary & conjugation',
+                        icon: Icon(
+                          Icons.translate_rounded,
+                          color: _lookupMode
+                              ? InnerFrenchColors.mint
+                              : InnerFrenchColors.cream,
+                        ),
+                        onPressed: () =>
+                            setState(() => _lookupMode = !_lookupMode),
+                      ),
                     IconButton(
                       tooltip: 'Adjust text size',
                       icon: const Icon(Icons.text_fields_rounded,
@@ -1161,17 +1201,19 @@ class _FullTranscriptSheetState extends State<FullTranscriptSheet> {
                                           child: InkWell(
                                             borderRadius:
                                                 BorderRadius.circular(10),
-                                            onTap: () {
-                                              setState(() {
-                                                _autoScrollEnabled = true;
-                                              });
-                                              widget.audioHandler.seek(
-                                                transcript
-                                                    .seekPositionForSegment(
-                                                  transcript.segments[i],
-                                                ),
-                                              );
-                                            },
+                                            onTap: _lookupMode
+                                                ? null
+                                                : () {
+                                                    setState(() {
+                                                      _autoScrollEnabled = true;
+                                                    });
+                                                    widget.audioHandler.seek(
+                                                      transcript
+                                                          .seekPositionForSegment(
+                                                        transcript.segments[i],
+                                                      ),
+                                                    );
+                                                  },
                                             onLongPress: () async {
                                               final seg =
                                                   transcript.segments[i];
@@ -1213,18 +1255,191 @@ class _FullTranscriptSheetState extends State<FullTranscriptSheet> {
                                                 borderRadius:
                                                     BorderRadius.circular(12),
                                               ),
-                                              child: _SyncedSegmentText(
-                                                segment: transcript.segments[i],
-                                                isActive: i == activeIdx,
-                                                isPast: activeIdx >= 0 &&
-                                                    i < activeIdx,
-                                                activeWordIndex: i == activeIdx
-                                                    ? transcript.activeWordIndex(
-                                                        i, pos)
-                                                    : -1,
-                                                fontSize: i == activeIdx
-                                                    ? _fontSize + 1.5
-                                                    : _fontSize - 1.5,
+                                              child: Row(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Expanded(
+                                                    child: _lookupMode &&
+                                                            widget.dictionaryService !=
+                                                                null &&
+                                                            widget.vocabService !=
+                                                                null
+                                                        ? TappableFrenchText(
+                                                            text: transcript
+                                                                .segments[i]
+                                                                .text,
+                                                            style: TextStyle(
+                                                              color: i ==
+                                                                      activeIdx
+                                                                  ? InnerFrenchColors
+                                                                      .mint
+                                                                  : InnerFrenchColors
+                                                                      .cream
+                                                                      .withValues(
+                                                                          alpha:
+                                                                              0.92),
+                                                              fontSize: i ==
+                                                                      activeIdx
+                                                                  ? _fontSize +
+                                                                      1.5
+                                                                  : _fontSize -
+                                                                      1.5,
+                                                              fontWeight: i ==
+                                                                      activeIdx
+                                                                  ? FontWeight
+                                                                      .w800
+                                                                  : FontWeight
+                                                                      .w600,
+                                                              height: 1.4,
+                                                              decoration:
+                                                                  TextDecoration
+                                                                      .underline,
+                                                              decorationStyle:
+                                                                  TextDecorationStyle
+                                                                      .dotted,
+                                                              decorationColor:
+                                                                  InnerFrenchColors
+                                                                      .mint
+                                                                      .withValues(
+                                                                          alpha:
+                                                                              0.45),
+                                                            ),
+                                                            onTapWord: (word,
+                                                                sentence) {
+                                                              final seg =
+                                                                  transcript
+                                                                      .segments[i];
+                                                              final secs = seg
+                                                                      .startMs ~/
+                                                                  1000;
+                                                              final mm = (secs ~/
+                                                                      60)
+                                                                  .toString()
+                                                                  .padLeft(
+                                                                      2, '0');
+                                                              final ss =
+                                                                  (secs % 60)
+                                                                      .toString()
+                                                                      .padLeft(
+                                                                          2,
+                                                                          '0');
+                                                              showModalBottomSheet<
+                                                                  void>(
+                                                                context:
+                                                                    context,
+                                                                isScrollControlled:
+                                                                    true,
+                                                                useSafeArea:
+                                                                    true,
+                                                                backgroundColor:
+                                                                    Colors
+                                                                        .transparent,
+                                                                builder: (_) =>
+                                                                    WordLookupSheet(
+                                                                  rawWord: word,
+                                                                  contextSentence:
+                                                                      sentence,
+                                                                  sourceType:
+                                                                      VocabSourceType
+                                                                          .podcast,
+                                                                  sourceTitle:
+                                                                      widget
+                                                                          .episode
+                                                                          .cleanTitle,
+                                                                  sourceLocation:
+                                                                      '${widget.episode.badgeLabel} • $mm:$ss',
+                                                                  dictionaryService:
+                                                                      widget
+                                                                          .dictionaryService!,
+                                                                  vocabService:
+                                                                      widget
+                                                                          .vocabService!,
+                                                                ),
+                                                              );
+                                                            },
+                                                          )
+                                                        : _SyncedSegmentText(
+                                                            segment: transcript
+                                                                .segments[i],
+                                                            isActive:
+                                                                i == activeIdx,
+                                                            isPast:
+                                                                activeIdx >=
+                                                                        0 &&
+                                                                    i < activeIdx,
+                                                            activeWordIndex:
+                                                                i == activeIdx
+                                                                    ? transcript
+                                                                        .activeWordIndex(
+                                                                            i,
+                                                                            pos)
+                                                                    : -1,
+                                                            fontSize: i ==
+                                                                    activeIdx
+                                                                ? _fontSize +
+                                                                    1.5
+                                                                : _fontSize -
+                                                                    1.5,
+                                                          ),
+                                                  ),
+                                                  if (widget.vocabService !=
+                                                      null)
+                                                    IconButton(
+                                                      tooltip:
+                                                          'Save phrase to Vocab',
+                                                      visualDensity:
+                                                          VisualDensity.compact,
+                                                      icon: Icon(
+                                                        Icons
+                                                            .bookmark_add_outlined,
+                                                        size: 18,
+                                                        color: InnerFrenchColors
+                                                            .cream
+                                                            .withValues(
+                                                                alpha: 0.55),
+                                                      ),
+                                                      onPressed: () {
+                                                        final seg = transcript
+                                                            .segments[i];
+                                                        final secs =
+                                                            seg.startMs ~/ 1000;
+                                                        final mm = (secs ~/ 60)
+                                                            .toString()
+                                                            .padLeft(2, '0');
+                                                        final ss = (secs % 60)
+                                                            .toString()
+                                                            .padLeft(2, '0');
+                                                        showModalBottomSheet<
+                                                            bool>(
+                                                          context: context,
+                                                          isScrollControlled:
+                                                              true,
+                                                          useSafeArea: true,
+                                                          backgroundColor:
+                                                              Colors
+                                                                  .transparent,
+                                                          builder: (_) =>
+                                                              SaveVocabSheet(
+                                                            vocabService: widget
+                                                                .vocabService!,
+                                                            initialTerm:
+                                                                seg.text,
+                                                            initialContextSentence:
+                                                                seg.text,
+                                                            sourceType:
+                                                                VocabSourceType
+                                                                    .podcast,
+                                                            sourceTitle: widget
+                                                                .episode
+                                                                .cleanTitle,
+                                                            sourceLocation:
+                                                                '${widget.episode.badgeLabel} • $mm:$ss',
+                                                          ),
+                                                        );
+                                                      },
+                                                    ),
+                                                ],
                                               ),
                                             ),
                                           ),

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../services/dictionary_service.dart';
 import '../services/download_service.dart';
 import '../services/progress_service.dart';
 import '../services/transcript_service.dart';
@@ -13,6 +14,7 @@ class SettingsSheet extends StatefulWidget {
   final ProgressService progressService;
   final TranscriptService transcriptService;
   final UpdateService? updateService;
+  final DictionaryService? dictionaryService;
 
   const SettingsSheet({
     super.key,
@@ -20,6 +22,7 @@ class SettingsSheet extends StatefulWidget {
     required this.progressService,
     required this.transcriptService,
     this.updateService,
+    this.dictionaryService,
   });
 
   @override
@@ -423,6 +426,12 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 ),
               ),
             ],
+            if (widget.dictionaryService != null) ...[
+              const Divider(height: 28),
+              _OfflineDictionarySection(
+                dictionaryService: widget.dictionaryService!,
+              ),
+            ],
             if (widget.updateService != null) ...[
               const Divider(height: 28),
               _AppUpdatesSection(updateService: widget.updateService!),
@@ -430,6 +439,98 @@ class _SettingsSheetState extends State<SettingsSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _OfflineDictionarySection extends StatelessWidget {
+  final DictionaryService dictionaryService;
+
+  const _OfflineDictionarySection({required this.dictionaryService});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: dictionaryService,
+      builder: (context, _) {
+        final ready = dictionaryService.isDownloaded;
+        final downloading = dictionaryService.isDownloading;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Offline French Dictionary & Conjugator',
+                        style: TextStyle(
+                          color: cs.onSurface,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        ready
+                            ? '${dictionaryService.entryCount} words • ${dictionaryService.verbCount} verbs (${dictionaryService.formattedSize})'
+                            : '122k words + 7,000+ verb conjugations (~13 MB download)',
+                        style: TextStyle(
+                          color: cs.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (ready && !downloading)
+                  TextButton(
+                    onPressed: dictionaryService.deleteDictionary,
+                    child: const Text('Remove'),
+                  )
+                else if (downloading)
+                  TextButton(
+                    onPressed: dictionaryService.cancelDownload,
+                    child: const Text('Cancel'),
+                  )
+                else
+                  FilledButton.tonalIcon(
+                    onPressed: dictionaryService.downloadDictionary,
+                    icon: const Icon(Icons.download_rounded, size: 17),
+                    label: const Text(
+                      'Download',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+              ],
+            ),
+            if (downloading) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                value: dictionaryService.downloadProgress > 0
+                    ? dictionaryService.downloadProgress
+                    : null,
+                color: InnerFrenchColors.mint,
+              ),
+            ],
+            if (dictionaryService.statusMessage != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                dictionaryService.statusMessage!,
+                style: TextStyle(
+                  color: ready ? InnerFrenchColors.mint : cs.onSurfaceVariant,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }

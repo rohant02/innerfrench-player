@@ -43,7 +43,10 @@ dependencies:
   shared_preferences: ^2.5.6
   file_picker: ^13.4.1
   url_launcher: ^6.3.3
-
+  sqflite: ^2.4.7
+  archive: ^4.7.1
+  share_plus: ^13.3.1
+  syncfusion_flutter_pdfviewer: ^35.2.17
 dev_dependencies:
   flutter_test:
     sdk: flutter

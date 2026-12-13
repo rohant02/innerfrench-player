@@ -5,12 +5,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/episode.dart';
 import '../services/audio_handler.dart';
+import '../services/dictionary_service.dart';
 import '../services/download_service.dart';
 import '../services/feed_service.dart';
 import '../services/podcast_search_service.dart';
 import '../services/progress_service.dart';
 import '../services/transcript_service.dart';
 import '../services/update_service.dart';
+import '../services/vocab_service.dart';
 import '../theme/innerfrench_theme.dart';
 import 'now_playing_sheet.dart';
 import 'podcast_search_sheet.dart';
@@ -26,6 +28,9 @@ class HomePage extends StatefulWidget {
   final TranscriptService transcriptService;
   final PodcastSearchService podcastSearchService;
   final UpdateService? updateService;
+  final VocabService? vocabService;
+  final DictionaryService? dictionaryService;
+  final bool showMiniPlayer;
 
   const HomePage({
     super.key,
@@ -36,6 +41,9 @@ class HomePage extends StatefulWidget {
     required this.transcriptService,
     required this.podcastSearchService,
     this.updateService,
+    this.vocabService,
+    this.dictionaryService,
+    this.showMiniPlayer = true,
   });
 
   @override
@@ -177,6 +185,8 @@ class _HomePageState extends State<HomePage> {
         downloadService: widget.downloadService,
         progressService: widget.progressService,
         transcriptService: widget.transcriptService,
+        vocabService: widget.vocabService,
+        dictionaryService: widget.dictionaryService,
         onOpenSettings: _openSettings,
       ),
     );
@@ -193,6 +203,7 @@ class _HomePageState extends State<HomePage> {
         progressService: widget.progressService,
         transcriptService: widget.transcriptService,
         updateService: widget.updateService,
+        dictionaryService: widget.dictionaryService,
       ),
     );
   }
@@ -774,18 +785,19 @@ class _HomePageState extends State<HomePage> {
               ),
 
               // Floating Spotify-style Mini-Player Dock
-              Positioned(
-                left: 10,
-                right: 10,
-                bottom: 10,
-                child: SafeArea(
-                  top: false,
-                  child: _SpotifyMiniPlayer(
-                    audioHandler: widget.audioHandler,
-                    onTap: _openNowPlaying,
+              if (widget.showMiniPlayer)
+                Positioned(
+                  left: 10,
+                  right: 10,
+                  bottom: 10,
+                  child: SafeArea(
+                    top: false,
+                    child: SpotifyMiniPlayer(
+                      audioHandler: widget.audioHandler,
+                      onTap: _openNowPlaying,
+                    ),
                   ),
                 ),
-              ),
             ],
           );
         },
@@ -1328,11 +1340,12 @@ class _DownloadMiniButton extends StatelessWidget {
   }
 }
 
-class _SpotifyMiniPlayer extends StatelessWidget {
+class SpotifyMiniPlayer extends StatelessWidget {
   final PodcastAudioHandler audioHandler;
   final VoidCallback onTap;
 
-  const _SpotifyMiniPlayer({
+  const SpotifyMiniPlayer({
+    super.key,
     required this.audioHandler,
     required this.onTap,
   });
